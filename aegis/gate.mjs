@@ -73,6 +73,7 @@ import { CATALOG as FLEET_APPS, install as fleetInstall, swap as fleetSwap, tran
 import { Pack } from "./pack.mjs";
 import { Widgets } from "./widgets.mjs";
 import { Updater } from "./updater.mjs";
+import { Uptime } from "./uptime.mjs";
 import { listIntegrations, getIntegration, publicView, forgeDesktops, forgeAction, addonView } from "./integrations.mjs";
 
 const settings = new Settings();
@@ -189,6 +190,12 @@ function notify(source, n = {}) {
   }
   noticesSave();
   return same?.id || list[0].id;
+}
+// What a notice warned about is over (the relay works again, a site is back up): it's marked read.
+function noticeResolve(source, key) {
+  let changed = false;
+  for (const x of noticesLoad()) if (x.source === source && x.key === key && !x.read) { x.read = true; changed = true; }
+  if (changed) noticesSave();
 }
 // One bad request (here, or in an addon running inside us: Burrow Pages, Bulwark…) must
 // not stop every service behind the gate. An error nothing caught is logged and put on
@@ -648,7 +655,7 @@ fleetAgents.listen();
 fleet.startBeat();
 const pack = new Pack({ settings, termix, log, tunnels, addon: { has: (id) => !!addons.load()[id]?.installed, install: (id, say) => installDefault(id, say) } });
 // Updates from GitHub, by hand or by itself (Settings → Updates)
-const updater = new Updater({ settings, log, exit: () => { burrow.stop(); serveo.stop(); process.exit(0); } });
+const updater = new Updater({ settings, log, exit: () => { burrow.stop(); serveo.stop(); try { uptime.stop(); } catch { /* not started yet */ } process.exit(0); } });
 // aegis/server.mjs put the version before back by itself: say so, once
 updater.onRolledBack = (b) => notify("aegis", { level: "critical", key: "rolled-back", title: `Aegis × Burrow ${b.failed} didn't start, so ${b.to} is back`,
   body: `v${b.failed} ${b.why || "failed"}. Aegis went back to v${b.to} by itself; everything you set up is as it was. v${b.failed} is held back from auto-update (Settings → Updates → Versions to allow it again).`,
@@ -1840,6 +1847,19 @@ async function handleApi(req, res, path, url) {
     if (path === "/__gate/api/notices/clear" && req.method === "POST") {
       noticesCache = noticesLoad().filter((x) => !x.read); noticesSave();
       return sendJson(res, 200, { notices: noticesLoad().slice(0, 100), ...noticesView() });
+    }
+    // uptime checks and alerts (aegis/uptime.mjs); 64 KB of body: twenty alert channels fit
+    if (path === "/__gate/api/uptime" || path.startsWith("/__gate/api/uptime/")) {
+      const sub = path.slice("/__gate/api".length);
+      const r = await uptime.route(req.method, sub, async () => JSON.parse((await readBody(req, 65536)) || "{}"));
+      if (r) {
+        if (r.status < 400) {
+          const what = req.method === "POST" && sub === "/uptime" ? "uptime monitor added" : req.method === "PATCH" ? "uptime monitor changed"
+                     : req.method === "DELETE" ? "uptime monitor removed" : req.method === "PUT" ? "uptime alerts changed" : sub === "/uptime/alerts/test" ? "uptime alert test" : null;
+          if (what) audit(what, req, { ...(r.json.monitor ? { monitor: r.json.monitor.name } : {}), ...(r.json.removed ? { monitor: r.json.removed } : {}), ...(r.json.channel ? { channel: r.json.channel } : {}) });
+        }
+        return sendJson(res, r.status, r.json);
+      }
     }
     if (path === "/__gate/api/prefs" && req.method === "POST") { savePrefs(await readJsonBody(req)); return sendJson(res, 200, me(req)); }
     if (path.startsWith("/__gate/api/themes") || path.startsWith("/__gate/api/backdrops")) return await themeApi(req, res, path, url);
@@ -3076,14 +3096,42 @@ relayDoctor = new RelayDoctor({
   },
   updateAgent: () => relayUp(),
   notify: (n) => notify("relay", n),
-  resolved: (key) => {
-    let changed = false;
-    for (const x of noticesLoad()) if (x.source === "relay" && x.key === key && !x.read) { x.read = true; changed = true; }
-    if (changed) noticesSave();
-  },
+  resolved: (key) => noticeResolve("relay", key),
 });
 relayDoctor.start();
 setTimeout(() => { if (relayWanted()) relayDoctor.run({ reason: "start" }).catch(() => {}); }, 120e3).unref();
+
+// ---------- uptime: checks and alerts (aegis/uptime.mjs) ----------
+// Every tunnel is watched by itself (from the health Burrow already probes), plus
+// whatever the user adds: a website, a LAN service, a port. Down and back up ring
+// the bell here, and go to the channels the user set (a webhook, ntfy, Discord,
+// Slack). The API is /__gate/api/uptime… (handleApi), signed in or with a key.
+const UPTIME_PAGE = "/__gate/tunnels#uptime";
+// No check or alert may knock on the gate's own doors on this machine: the
+// dashboard, the relay's ports, the edge, the serveo listener. (The control
+// socket is a Unix socket: an http or tcp check can't reach it at all.)
+const uptimeGatePorts = () => new Set([LISTEN.port, RELAY_PORT, RELAY_LINK_PORT, ...EDGE_PORTS, tunnels.edge?.port, serveoPort].filter(Boolean).map(Number));
+function uptimeGuard(host, port) {
+  let h = String(host || "").toLowerCase().replace(/^\[|\]$/g, "");
+  // the URL parser's view of it: 2130706433 and 127.1 are 127.0.0.1, [0:0::1] is [::1]
+  try { h = new URL(`http://${isIP(h) === 6 ? `[${h}]` : h}/`).hostname.replace(/^\[|\]$/g, ""); } catch { /* not a host: refused elsewhere */ }
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
+  if (mapped) { const a = parseInt(mapped[1], 16), b = parseInt(mapped[2], 16); h = `${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`; }
+  const local = h === "localhost" || h.endsWith(".localhost") || h === "0.0.0.0" || h === "::" || isThisMachine(h);
+  return local && uptimeGatePorts().has(Number(port)) ? "That's this gate's own port: a check can't go in through the gate's back door." : null;
+}
+const uptime = new Uptime({
+  dataDir: DATA, log, guard: uptimeGuard, link: UPTIME_PAGE,
+  dashboardUrl: () => (mainHost() ? `https://${mainHost()}` : null),
+  tunnels: () => [...tunnels.tunnels.values()].map((t) => ({
+    port: t.port, name: t.name || t.sub || null, enabled: t.enabled !== false, url: tunnels.urlFor(t.port),
+    target: t.site ? t.site.url : t.clone ? t.clone.url : `${t.targetHost}:${t.targetPort}`,
+    health: tunnels.live.get(t.port)?.health || null,
+  })),
+  bell: { notify: (n) => notify("uptime", n), resolve: (key) => noticeResolve("uptime", key) },
+});
+if (process.env.AEGIS_UPTIME !== "0") uptime.start();
+
 async function relayRoute(method, path, readJson) {
   const ok = (json) => ({ status: 200, json });
   try {
@@ -3359,7 +3407,7 @@ burrow.listenControl(join(DATA, "control.sock"), async (method, path, readJson) 
   if (xc) return extRoute(xc[1], xc[2] || "/", method, new URLSearchParams(), readJson, "control");
   return null;
 });
-for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { relayLink.stop(); burrow.stop(); serveo.stop(); devices.stop(); apiKeys.stop(); process.exit(0); });
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { relayLink.stop(); burrow.stop(); serveo.stop(); devices.stop(); apiKeys.stop(); uptime.stop(); process.exit(0); });
 
 const LOCAL_URL = `${TLS ? "https" : "http"}://${LISTEN.host === "0.0.0.0" || LISTEN.host === "::" ? "127.0.0.1" : LISTEN.host}:${LISTEN.port}`;
 // data/runtime.json: where it answers right now (bin/aegis prints these)

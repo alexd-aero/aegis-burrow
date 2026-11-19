@@ -29,7 +29,7 @@ Authorization: Bearer aegis_<id>_<secret>        (or  X-Aegis-Key: aegis_…)
 | `addons` | `/addons…`, `/x/<addon>/…` (an addon's own API), `/bridge…`, `/integrations…` |
 | `machines` | `/fleet…` (Machine management) |
 | `network` | `/cf…`, `/domains…`, `/dns`, `/relay…`, `/serveo`, `/shield…`, `/ipintel/<ip>` |
-| `system` | anything else: `/update…`, `/themes…`, `/backdrops…`, `/prefs`, `/termix…`, `/notices…`, `/pack` |
+| `system` | anything else: `/update…`, `/themes…`, `/backdrops…`, `/prefs`, `/termix…`, `/notices…`, `/pack`, `/uptime…` |
 | `apps` | open apps behind the login with the key (below); no API calls on its own |
 
 A key can also have: an expiry, a list of addresses or ranges it works from (`203.0.113.7`, `10.0.0.0/8`,
@@ -116,6 +116,18 @@ Addons that need root answer `428` with what to send (`password`); a key can sup
 | `POST /prefs {title, home, sessionDays, lockout, modules, autoUpdate, …}` | preferences |
 | `GET /termix` · `POST /termix/install\|remove` | Termix |
 | `GET /pack` · `POST /pack` | the full pack |
+
+### Uptime
+Checks and alerts: every tunnel is a monitor by itself (`tunnel-<port>`, reading Burrow's own health), plus your own
+`http` and `tcp` monitors (`m-…`, 200 at most). Down means `confirm` (2) failed checks in a row.
+| Call | |
+|---|---|
+| `GET /uptime` | every monitor: state (`up`, `down`, `degraded`, `paused`, `pending`), response time, uptime % for 24h/7d/30d/90d, the last 60 response times, certificate |
+| `POST /uptime {target, kind?, name?, interval?, timeout?, expect?: {status, keyword}, method?, insecure?, slowMs?, confirm?, certWarnDays?, enabled?}` | a new monitor (`kind` is `http` for an http(s):// target, else `tcp` for host:port) |
+| `GET /uptime/<id>` · `PATCH /uptime/<id>` · `DELETE /uptime/<id>` | its history, hourly rollups, days and incidents; change it; remove it (a tunnel's is switched off) |
+| `POST /uptime/<id>/check` | check it now |
+| `GET /uptime/alerts` · `PUT /uptime/alerts {channels, quiet, remindMinutes}` | where alerts go besides the bell: `webhook`, `ntfy`, `discord`, `slack` (addresses come back masked) |
+| `POST /uptime/alerts/test {id}` or `{channel: {kind, url}}` | send a test |
 
 ## Examples
 
