@@ -20,6 +20,9 @@
 //   node cli.mjs domains [list|add|set|remove|tunnel] …   other domains (aegis domains)
 //   node cli.mjs keys [list|create|set|enable|disable|roll|revoke|on|off|log] …   developer API keys (aegis keys)
 //   node cli.mjs sso [list|password on|off|link|enable ID|disable ID]   single sign-on (aegis sso)
+//   node cli.mjs backups [list|run|files|verify|restore] …   backups (aegis backups)
+//   node cli.mjs backups-swap DIR           a staged gate in place of this one's data (the gate stopped)
+//   node cli.mjs backups-extract FILE       a backup file's gate unpacked, no gate needed (passphrase on stdin)
 //   node cli.mjs addon-here OP ID [--action A] [--purge]
 //                                           a root one run in this terminal (burrow/terminal.mjs): sudo asks here
 //
@@ -538,6 +541,119 @@ async function uptimeCmd(op = "list", ...rest) {
   } catch (e) { out(red(`  ✗ ${e.message}`)); return e.code === "DOWN" ? 3 : 1; }
 }
 
+// `aegis backups`: where backups go, the last and next run, and running, checking
+// and restoring them (aegis/backups.mjs). Putting the gate's own data back is
+// bin/aegis's job (it stops the gate): `restore` here only unpacks it beside
+// it, and with --emit-staged says where on stdout (the progress goes to stderr).
+async function backupsCmd(op = "list", ...rest) {
+  const flags = {}, pos = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === "--app") flags.app = rest[++i] ?? "";
+    else if (/^--(json|folders|emit-staged|fresh)$/.test(a)) flags[a.slice(2)] = true;
+    else pos.push(a);
+  }
+  const say = flags["emit-staged"] ? (s = "") => process.stderr.write(s + "\n") : out;
+  const when = (t) => (t ? new Date(t).toLocaleString() : "–");
+  const size = (n) => { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0, v = Number(n) || 0; while (v >= 1000 && i < 4) { v /= 1000; i++; } return `${i ? v.toFixed(v < 10 ? 1 : 0) : v} ${u[i]}`; };
+  const follow = async (job, label) => {
+    let since = 0;
+    say(`  ${violet("…")} ${label}`);
+    for (;;) {
+      const j = await call("GET", `/backups/jobs/${job.id}?since=${since}`, null, 15000);
+      for (const l of j.lines || []) say(dim(`    ${l.line ?? l}`));
+      since = j.next ?? since;
+      if (j.state !== "running") {
+        if (j.state === "done") { say(green(`  ✓ ${label}: done`)); return j; }
+        say(red(`  ✗ ${label}: ${j.error || j.state}`));
+        return null;
+      }
+      await sleep(1000);
+    }
+  };
+  try {
+    const v = await call("GET", `/backups${flags.fresh ? "?fresh=1" : ""}`, null, 60000);
+    const pick = (x) => {
+      const t = v.targets.find((t2) => t2.id === x) || v.targets.find((t2) => t2.name.toLowerCase() === String(x || "").toLowerCase());
+      if (!t) throw new Error(`no target "${x}" (aegis backups lists them)`);
+      return t;
+    };
+    const where = (t) => (t.kind === "local" ? t.path : t.kind === "ssh" ? `${t.machineName}:${t.path}` : `${t.bucket}/${t.prefix} (${t.endpoint.replace(/^https?:\/\//, "")})`);
+    if (op === "list" || op === "ls" || op === "status") {
+      if (flags.json) { out(JSON.stringify(v)); return 0; }
+      out(`  passphrase  ${v.passphrase.set ? green("set") : yellow("not set yet: backups need one (Settings, or PUT /backups)")}`);
+      const apps = v.sources.apps.filter((a) => a.include).map((a) => a.id);
+      out(`  backs up    ${[v.sources.gate ? "this gate" : null, apps.length ? `${apps.length} app${apps.length === 1 ? "" : "s"} (${apps.join(", ")})` : null, ...v.sources.folders].filter(Boolean).join(", ") || dim("nothing")}`);
+      if (!v.targets.length) out(dim("  no targets yet: a disk, a linked machine or S3 (Settings, or PUT /backups)"));
+      for (const t of v.targets) {
+        const l = t.last;
+        out(`  ${!t.enabled ? OFF() : !l ? dim("○") : l.ok ? ON() : red("●")}  ${bold(t.name)}  ${dim(t.id)}  ${violet(t.kind)}  ${where(t)}`);
+        out(dim(`       last: ${l ? `${when(l.at)} ${l.ok ? `${size(l.size)}` : red(l.error)}` : "never"} · next: ${t.schedule.every === "manual" ? "when asked" : when(t.next)} · keeps ${t.keep.last}${t.backups ? ` · ${t.backups.length} there` : ""}`));
+      }
+      if (v.running) out(yellow(`  running: ${v.running.label} (${Math.round(v.running.progress * 100)}%)`));
+      return 0;
+    }
+    if (op === "run") {
+      const t = pos[0] ? pick(pos[0]) : null;
+      const r = await call("POST", "/backups/run", JSON.stringify(t ? { target: t.id } : {}), 30000);
+      const j = await follow(r.job, t ? `backing up to ${t.name}` : "backing up");
+      for (const x of j?.result?.results || []) out(x.ok ? `    ${green("✓")} ${x.name}: ${x.file} (${size(x.size)})` : `    ${red("✗")} ${x.name}: ${x.error}`);
+      return j ? 0 : 1;
+    }
+    if (op === "files" || op === "backups") {
+      const t = pick(pos[0]);
+      const r = await call("GET", `/backups/targets/${t.id}/backups`, null, 120000);
+      if (flags.json) { out(JSON.stringify(r.backups)); return 0; }
+      if (!r.backups.length) out(dim(`  nothing on ${t.name} yet`));
+      for (const b of r.backups) {
+        const m = b.manifest;
+        out(`  ${b.own ? " " : dim("·")} ${bold(b.name)}  ${dim(`${size(b.size)} · ${when(b.time)}`)}${m?.error ? red(`  ${m.error}`) : m ? dim(`  ${m.host} v${m.version}${m.apps.length ? ` · apps: ${m.apps.join(", ")}` : ""}`) : ""}`);
+      }
+      return 0;
+    }
+    if (op === "verify" || op === "check") {
+      const t = pick(pos[0]), name = pos[1];
+      if (!name) { out(red("  ✗ aegis backups verify TARGET NAME   (aegis backups files TARGET lists them)")); return 2; }
+      const r = await call("POST", "/backups/verify", JSON.stringify({ target: t.id, name }), 30000);
+      const j = await follow(r.job, `checking ${name}`);
+      if (j) out(`    ${j.result.chunks} chunks, ${j.result.files} files, ${size(j.result.bytes)}: all intact`);
+      return j ? 0 : 1;
+    }
+    if (op === "restore") {
+      const t = pick(pos[0]), name = pos[1];
+      if (!name) { out(red("  ✗ aegis backups restore TARGET NAME [--app ID | --folders]")); return 2; }
+      const what = flags.app ? `app:${flags.app}` : flags.folders ? "folders" : "gate";
+      const r = await call("POST", "/backups/restore", JSON.stringify({ target: t.id, name, what }), 30000);
+      const j = await follow(r.job, flags.app ? `restoring ${flags.app}` : `unpacking ${what === "gate" ? "the gate" : "the folders"}`);
+      if (!j) return 1;
+      if (flags["emit-staged"]) { out(j.result.staged); return 0; }
+      if (j.result.staged) out(`    ${bold(j.result.staged)}${what === "gate" ? dim("\n    to put it in place: aegis backups restore --staged " + j.result.staged) : ""}`);
+      if (j.result.app) out(`    ${j.result.app} is back${j.result.started ? " and running" : yellow(", but didn't start: see Apps")}`);
+      return 0;
+    }
+  } catch (e) { say(red(`  ✗ ${e.message}`)); return e.code === "DOWN" ? 3 : 1; }
+  out(red("  ✗ aegis backups [list | run [TARGET] | files TARGET | verify TARGET NAME | restore TARGET NAME [--app ID | --folders]]"));
+  return 2;
+}
+
+// With the gate stopped (bin/aegis checks): a staged gate in place of AEGIS_HOME's data.
+async function backupsSwap(staged) {
+  if (!staged) { out("cli.mjs backups-swap DIR"); return 2; }
+  try { await call("GET", "/status", null, 3000); out("The gate is still running: stop it first (aegis stop)."); return 2; } catch (e) { if (e.code !== "DOWN") { out(e.message); return 2; } }
+  const { swapGate } = await import("../aegis/backups.mjs");
+  try { const r = swapGate({ home: HOME, staged }); out(`in place; what was there is in ${r.kept}`); return 0; } catch (e) { out(e.message); return 1; }
+}
+// A backup file on this machine, no gate needed: its gate part unpacked into
+// AEGIS_HOME/restores/…, the passphrase on stdin. Prints where.
+async function backupsExtract(file) {
+  if (!file) { out("cli.mjs backups-extract FILE < passphrase"); return 2; }
+  let pass = "";
+  for await (const x of process.stdin) pass += x;
+  const { stageFromFile } = await import("../aegis/backups.mjs");
+  try { const r = await stageFromFile({ file, home: HOME, passphrase: pass.replace(/\r?\n$/, "") }); out(r.staged); return 0; }
+  catch (e) { out(e.message); return 1; }
+}
+
 async function sso(op = "list", ...rest) {
   try {
     if (op === "list" || op === "ls" || op === "status") {
@@ -593,6 +709,9 @@ const run = {
   sso: () => sso(...args),
   apps: () => appsCmd(...args),
   uptime: () => uptimeCmd(...args),
+  backups: () => backupsCmd(...args),
+  "backups-swap": () => backupsSwap(args[0]),
+  "backups-extract": () => backupsExtract(args[0]),
 }[cmd];
 if (!run) { process.stderr.write("cli.mjs: unknown command\n"); process.exit(2); }
 Promise.resolve(run()).then((code) => { if (code != null) process.exit(code); },

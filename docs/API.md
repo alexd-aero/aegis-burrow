@@ -29,7 +29,7 @@ Authorization: Bearer aegis_<id>_<secret>        (or  X-Aegis-Key: aegis_…)
 | `addons` | `/addons…`, `/x/<addon>/…` (an addon's own API), `/bridge…`, `/integrations…`, `/appstore…` (and an app's `/credentials`, even to read) |
 | `machines` | `/fleet…` (Machine management) |
 | `network` | `/cf…`, `/domains…`, `/dns`, `/relay…`, `/serveo`, `/shield…`, `/ipintel/<ip>` |
-| `system` | anything else: `/update…`, `/themes…`, `/backdrops…`, `/prefs`, `/termix…`, `/notices…`, `/pack`, `/uptime…` |
+| `system` | anything else: `/update…`, `/themes…`, `/backdrops…`, `/prefs`, `/termix…`, `/notices…`, `/pack`, `/uptime…`, `/backups…` |
 | `apps` | open apps behind the login with the key (below); no API calls on its own |
 
 A key can also have: an expiry, a list of addresses or ranges it works from (`203.0.113.7`, `10.0.0.0/8`,
@@ -141,6 +141,65 @@ Checks and alerts: every tunnel is a monitor by itself (`tunnel-<port>`, reading
 | `POST /uptime/<id>/check` | check it now |
 | `GET /uptime/alerts` · `PUT /uptime/alerts {channels, quiet, remindMinutes}` | where alerts go besides the bell: `webhook`, `ntfy`, `discord`, `slack` (addresses come back masked) |
 | `POST /uptime/alerts/test {id}` or `{channel: {kind, url}}` | send a test |
+
+### Backups
+The gate's own data and every App Store app (each stopped while it's copied, unless it says it needn't be), plus any
+folders you add, in one encrypted file, to a disk (`local`), a linked machine over SSH (`ssh`) or S3-compatible storage
+(`s3`: AWS, Backblaze B2, Wasabi, MinIO, R2). Daily, weekly or when asked; each target keeps its last N.
+Changes need `system`; every `GET` works with `read`. Secrets never come back: the passphrase is `{"set": true}`, S3
+keys come back masked, and a masked value sent back means "unchanged" (so `PUT` what `GET` gave you, edited).
+| Call | |
+|---|---|
+| `GET /backups` | the passphrase (set or not), sources, targets (last run, next run, what's on each), history; `?fresh=1` lists remote targets again |
+| `PUT /backups {passphrase?, tz?, compression?, notify?, sources?, targets?}` | the settings; `targets` is the whole list (an `id` keeps a target and what it doesn't send) |
+| `POST /backups/run {target?}` | back up now (one target, or every one switched on): `{job}`; follow `GET /backups/jobs/<id>?since=N`, `POST …/cancel` stops it |
+| `GET /backups/targets/<id>/backups` | the backups there, newest first, each with its manifest (read from its first 64 KB only) |
+| `POST /backups/targets/<id>/test` · `DELETE /backups/targets/<id>/backups/<name>` | can Aegis write there? · remove one backup |
+| `POST /backups/verify {target, name, passphrase?}` | open every chunk, read the archive to its end, compare with its summary: `{job}` |
+| `POST /backups/restore {target, name, what, passphrase?}` | `what`: `app:<id>` (unpacked beside it, then stopped, swapped in, started), `gate` or `folders` (unpacked into `AEGIS_HOME/restores/…`; the gate is put in place by `aegis backups restore`, which stops it first) |
+
+```jsonc
+// PUT /backups
+{
+  "passphrase": "a long one you keep somewhere safe",   // 10+ characters; changing it keeps the old one for older backups
+  "tz": "Europe/Berlin",                                // schedules' clock (null: this machine's)
+  "compression": 6,                                     // gzip 0-9 (1 suits photo and video libraries)
+  "notify": { "success": false },                       // failures always ring the bell
+  "sources": { "gate": true, "appsDefault": true,
+               "apps": { "immich": { "stop": true }, "it-tools": { "include": false } },
+               "folders": ["/mnt/photos"] },
+  "targets": [
+    { "kind": "local", "name": "USB disk", "path": "/media/bob/backup/aegis",
+      "schedule": { "every": "daily", "at": "03:30" }, "keep": { "last": 7, "daily": 7, "weekly": 4 } },
+    { "kind": "ssh", "name": "NAS", "machine": "m-0a1b2c3d4e", "path": "~/aegis-backups",
+      "schedule": { "every": "weekly", "at": "04:00", "day": 0 }, "keep": { "last": 4 } },
+    { "kind": "s3", "name": "B2", "endpoint": "https://s3.us-west-004.backblazeb2.com", "bucket": "my-backups",
+      "prefix": "pi/", "accessKeyId": "004…", "secretAccessKey": "K004…", "schedule": { "every": "manual" } }
+  ]
+}
+// GET /backups -> targets[i]
+{ "id": "t-3f9a0c1d", "name": "B2", "kind": "s3", "enabled": true, "endpoint": "https://s3.us-west-004.backblazeb2.com",
+  "region": "us-west-004", "bucket": "my-backups", "prefix": "pi/", "style": "path",
+  "accessKeyId": "0041…9abc", "secretAccessKey": "…Here", "hasSecret": true,
+  "schedule": { "every": "daily", "at": "03:30", "day": 0 }, "keep": { "last": 7, "daily": 0, "weekly": 0 },
+  "last": { "at": 1795232400000, "ok": true, "name": "aegis-pi-20261119T023000Z-0a1b2c3d-7f3e.abk", "size": 52428800,
+            "files": 1234, "bytes": 81234567, "ms": 41000, "skipped": 0, "removed": 1, "reason": "schedule" },
+  "next": 1795318200000, "backups": [{ "name": "…", "size": 52428800, "time": 1795232400000, "own": true, "manifest": { … } }] }
+// POST /backups/restore {"target": "t-3f9a0c1d", "name": "aegis-pi-…abk", "what": "gate"} -> job result
+{ "staged": "/home/bob/.local/share/aegis/restores/20261119-101500-gate", "files": 412, "bytes": 3456789,
+  "command": "aegis backups restore --staged /home/bob/.local/share/aegis/restores/20261119-101500-gate" }
+```
+
+What the gate's backup leaves out of `data/` (it's rebuilt by itself, or belongs to something else): `apps/` (each app is
+a source of its own), `backups/`, `control.sock`, `runtime.json`, `update/`, `favicons/`, `shield/feeds/`,
+`fleet/swap`, `fleet/clone-*`, `fleet/move-*`, `fleet/*.tgz`, `cf/quick-home`, `addons/*/versions`, and anywhere:
+`*.tmp`, `*.tmp.<n>`, `*.part`, `*.sock`, `*.log.<n>`, sockets and pipes. `config.json` and `secret.key` are in.
+
+The file (`*.abk`): a 68-byte header (`AEGISBAK`, format 1, scrypt N/r/p and salt, chunk size, a random file id, a key
+check), then a gzip-compressed tar (`manifest.json` first, `gate/`, `apps/<id>/`, `folders/<name>/`, `summary.json`
+last) cut into 64 KiB chunks, each sealed with AES-256-GCM (its key from the passphrase: scrypt, then HKDF with the file
+id; the header is every chunk's AAD; the last chunk is marked in its nonce, so a file cut short doesn't open).
+With nothing but the file and the passphrase, a new machine restores it: `aegis backups restore --file backup.abk`.
 
 ## Examples
 

@@ -15,6 +15,8 @@
 #   aegis sso [list | password on|off | link | enable ID | disable ID]   single sign-on (Settings → Sign-in)
 #   aegis apps [list | store [CATEGORY] | install ID [--sub N] [--media PATH] [--lan] [--no-publish] | start|stop|restart|update|remove|logs ID]   the App Store
 #   aegis uptime [list | add URL|HOST:PORT [--name N] | check|pause|resume|remove ID]   what Burrow watches, and alerts
+#   aegis backups [list | run [TARGET] | files TARGET | verify TARGET NAME
+#                 | restore TARGET NAME [--app ID | --folders] | restore --file PATH | restore --staged DIR]   backups
 #   aegis passwd                     a new login (every browser is signed out)
 #   aegis update [--check] | auto on|off
 #   aegis versions                   the versions kept here, and which is held back
@@ -1059,6 +1061,61 @@ cmd_rollback() {
   if wait_healthy; then ok "v$want is running"; else warn "not answering yet; see: aegis logs"; fi
 }
 
+# ---------------------------------------------------------------- aegis backups
+# Everything but putting the gate's own data back goes through the running gate
+# (bin/cli.mjs backups, aegis/backups.mjs). The gate's data is never swapped
+# while the gate runs, so that part happens here:
+#   aegis backups restore TARGET NAME   the gate unpacks the backup beside it (AEGIS_HOME/restores/…)
+#   aegis backups restore --file PATH   no gate needed: a backup file on this machine and its passphrase
+#   aegis backups restore --staged DIR  a folder unpacked before
+# then: stop the gate, config.json + secret.key + data/ aside (before-restore-<time>/,
+# the App Store's apps stay), the backup's in their place, start it.
+cmd_backups() {
+  if [ "${1:-list}" != restore ]; then ensure_running; cli backups "$@"; return; fi
+  shift
+  local staged="" file="" pwstdin=0 args=() out pw i
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --staged) staged="${2:-}"; shift 2 || die "--staged DIR" ;;
+      --file) file="${2:-}"; shift 2 || die "--file PATH" ;;
+      --passphrase-stdin) pwstdin=1; shift ;;
+      --yes|-y) ASSUME_YES=1; shift ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  # an app, or the extra folders: the running gate does all of it
+  case " ${args[*]:-} " in *" --app "*|*" --folders "*) ensure_running; cli backups restore "${args[@]}"; return ;; esac
+  if [ -n "$staged" ]; then
+    staged="$(cd "$staged" 2>/dev/null && pwd)" || die "no folder $staged"
+  elif [ -n "$file" ]; then
+    [ -r "$file" ] || die "can't read $file"
+    if [ "$pwstdin" = 1 ]; then pw="$(cat)"; else pw="$(ask_secret "The backup's passphrase:")" || die "no keyboard to ask on: use --passphrase-stdin"; fi
+    spin_start "opening $file"
+    staged="$(printf '%s' "$pw" | cli backups-extract "$file")" || { spin_stop; die "$staged"; }
+    spin_stop; pw=""
+  else
+    [ "${#args[@]}" -ge 2 ] || die "aegis backups restore TARGET NAME | --file PATH | --staged DIR   (aegis backups files TARGET lists them)"
+    ensure_running
+    staged="$(cli backups restore "${args[@]}" --emit-staged)" || die "the backup wasn't unpacked"
+  fi
+  [ -d "$staged/gate/data" ] || [ -d "$staged/data" ] || die "$staged doesn't hold a staged gate"
+  info "the backup is unpacked in $staged"
+  if ! confirm "Stop the gate, put this backup in place of its data (what's there now is kept aside), and start it again?" n; then
+    say "nothing changed; to do it later: aegis backups restore --staged $staged"; return 0
+  fi
+  if running; then
+    spin_start "stopping the gate"; svc stop >/dev/null 2>&1 || true
+    for i in $(seq 1 30); do running || break; sleep 0.5; done
+    spin_stop
+  fi
+  running && die "the gate is still running (it runs under your own supervisor?): stop it, then: aegis backups restore --staged $staged"
+  out="$(cli backups-swap "$staged")" || { svc start >/dev/null 2>&1 || true; die "$out"; }
+  ok "$out"
+  if [ "$(service_scope)" = manual ]; then warn "start it with whatever runs it"; return 0; fi
+  spin_start "starting the gate"; svc start >/dev/null 2>&1 || true; spin_stop
+  if wait_healthy; then ok "the gate is back, as it was in the backup"; else warn "not answering yet; see: aegis logs"; fi
+}
+
 # not running: the newest code from GitHub, installed with its own bin/aegis
 update_offline() {
   local repo="${AEGIS_REPO:-alexd-aero/aegis-burrow}" cur latest tmp src
@@ -1195,6 +1252,10 @@ usage() {
                                  [--expires DAYS] [--ips CIDR,…] | roll KEY | disable KEY | revoke KEY | on | off | log
     aegis sso                    sign-in providers: list | password on|off (SSO only) | link (a one-time
                                  link to the password form) | enable ID | disable ID
+    aegis backups                where backups go, the last and next run | run [TARGET] | files TARGET
+                                 | verify TARGET NAME | restore TARGET NAME [--app ID | --folders]
+    aegis backups restore TARGET NAME | --file PATH | --staged DIR
+                                 the gate's own data back: stops it, swaps it in (what's there is kept), starts it
     aegis doctor [--fix]         check (and fetch) Node.js and cloudflared
     aegis url | setup-link | version
     aegis install [--port N] [--bind ADDR] [--home DIR] [--termix] [--no-start] [--setup cli|browser]
@@ -1259,6 +1320,7 @@ case "$1" in
   keys|key|api) shift; need_installed; ensure_running; cli keys "$@" ;;
   apps|app) shift; need_installed; ensure_running; cli apps "$@" ;;
   uptime) shift; need_installed; ensure_running; cli uptime "$@" ;;
+  backups|backup) shift; need_installed; cmd_backups "$@" ;;
   sso) shift; need_installed; ensure_running; cli sso "$@" ;;
   passwd|password) need_installed; cmd_passwd ;;
   install) shift; cmd_install "$@" ;;

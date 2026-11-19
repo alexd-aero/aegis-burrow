@@ -854,6 +854,9 @@
         "arm64"
       ],
       "minRam": 1024,
+      "backup": {
+        "stop": false
+      },
       "login": {
         "note": "No sign-in of its own by default: the Aegis login guards it."
       },
@@ -1085,6 +1088,9 @@
         "amd64"
       ],
       "minRam": 64,
+      "backup": {
+        "stop": false
+      },
       "login": {
         "note": "No accounts: drawings are kept in your browser."
       },
@@ -1282,6 +1288,9 @@
         "arm64"
       ],
       "minRam": 64,
+      "backup": {
+        "stop": false
+      },
       "login": {
         "note": "No accounts: everything runs in your browser."
       },
@@ -1315,6 +1324,9 @@
         "arm64"
       ],
       "minRam": 64,
+      "backup": {
+        "stop": false
+      },
       "login": {
         "note": "No password of its own: the Aegis login guards it."
       },
@@ -1426,6 +1438,9 @@
         "arm64"
       ],
       "minRam": 128,
+      "backup": {
+        "stop": false
+      },
       "login": {
         "note": "No password of its own: the Aegis login guards it."
       },
