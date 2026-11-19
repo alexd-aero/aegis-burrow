@@ -1308,7 +1308,7 @@ function fromHash() {
 function fromHash0() {
   if (hooks.route && hooks.route(location.hash) === true) return;          // a theme's own address
   if (location.hash === "#/pages") { S.scrollTo = "pagesCard"; history.replaceState(null, "", "#/"); }
-  if (location.hash === "#/new") { history.replaceState(null, "", "#/"); go("list"); setTimeout(() => tunnelForm(), 350); return; }
+  if (location.hash === "#/new") { history.replaceState(null, "", "#/"); go("list"); setTimeout(() => tunnelWizard(), 350); return; }
   const x = /^#\/x\/([a-z0-9-]+)/.exec(location.hash);
   if (x) return go("x", x[1]);
   const m = /^#\/t\/(\d+)/.exec(location.hash);
@@ -1392,6 +1392,110 @@ const LEADS = {
 const GO_LABEL = { port: "Create tunnel", clone: "Clone it", site: "Serve the site" };
 const WHO = { public: "public", password: "a password of its own", login: "its owner's Aegis login" };
 
+// ------------------------------------------------------------------ the new-tunnel wizard
+// Three questions instead of a form: what goes online (what's running here, found for you), where it
+// answers (its address, on which domain), and who can open it. Then a look at all three and Create.
+// A clone of a link or a Pages site still opens the full form (tunnelForm), and so does Edit.
+const KNOWN = { 8096: "Jellyfin", 8920: "Jellyfin", 32400: "Plex", 8123: "Home Assistant", 2283: "Immich", 8384: "Syncthing", 8989: "Sonarr", 7878: "Radarr",
+  9696: "Prowlarr", 8686: "Lidarr", 6767: "Bazarr", 5055: "Jellyseerr", 3001: "Uptime Kuma", 4533: "Navidrome", 13378: "Audiobookshelf", 9000: "Portainer",
+  9443: "Portainer", 8443: "code-server", 3000: "a web app", 5000: "a web app", 8000: "a web app", 8080: "a web app", 8081: "a web app", 80: "a website", 443: "a website",
+  9090: "Prometheus / Cockpit", 19999: "Netdata", 8086: "InfluxDB", 1880: "Node-RED", 6052: "ESPHome", 8888: "Jupyter", 5678: "n8n", 8200: "Duplicati", 51515: "a web app" };
+const WZ_WHO = [["login", "Just me (and anyone with my Aegis login)", "The same post-quantum sign-in as this dashboard. The safe default."],
+             ["password", "Anyone I give a password to", "A password of its own, for friends or family. Bulwark still watches it."],
+             ["public", "Anyone with the link", "No sign-in at all. For things meant to be public, like a website."]];
+async function tunnelWizard() {
+  if (!S.pattern || !S.domains) { try { const r = await api("/__gate/api/tunnels"); S.mode = r.mode; S.pattern = r.pattern; S.domains = r.domains || []; } catch { /* still works */ } }
+  const st = { step: 1, pick: null, host: "127.0.0.1", port: "", sub: "", domain: "", access: "login", name: "", ports: S.ports || null, busy: false, err: "" };
+  const zone = () => st.domain || zoneName() || "your-domain";
+  const addr = () => S.mode === "domain" ? `https://${st.sub || (wildNaming() ? st.port || "PORT" : defaultLabel(st.port || "PORT"))}.${st.domain || (wildNaming() ? zoneName() : S.pattern.replace(/^tunnel-PORT-[^.]+\./, "") || zoneName())}` : "a random https://….trycloudflare.com address";
+  const twin = () => (S.list || []).find((x) => (!x.kind || x.kind === "port") && String(x.port) === String(st.port) && x.port <= 65535);
+  const suggest = (p) => String(p.app || KNOWN[p.port] && !/^a web|^a website/.test(KNOWN[p.port]) ? (p.app || KNOWN[p.port]) : /^(MainThread|node|python)/i.test(p.process || "") ? "" : (p.process || "").replace(/\s*\(\d+\)$/, "")).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
+  const steps = ["What", "Where", "Who"];
+  const dots = () => `<ol class="wz-steps">${steps.map((x, i) => `<li class="${st.step === i + 1 ? "on" : st.step > i + 1 ? "done" : ""}"><b>${i + 1}</b><span>${x}</span></li>`).join("")}</ol>`;
+  const procName = (x) => !x ? "" : /^(MainThread|node|nodejs|bun|deno)$/i.test(x) ? "a Node.js app" : /^python\d*(\.\d+)?$/i.test(x) ? "a Python app" : /^(java|docker-proxy)$/i.test(x) ? "" : x;
+  const card = (p) => {
+    const known = KNOWN[p.port], label = p.app || (known && !/^a /.test(known) ? known : procName(p.process) || known || "something");
+    const bind = p.addrs?.find((a) => a !== "0.0.0.0" && a !== "::" && a !== "*" && !a.startsWith("127.") && a !== "::1");
+    const host = p.local ? "127.0.0.1" : (bind || "127.0.0.1"), on = st.pick && String(st.pick.port) === String(p.port);
+    return `<button type="button" class="wz-found${on ? " on" : ""}${p.tunneled ? " used" : ""}" data-wz="pick" data-port="${p.port}" data-host="${h(host)}" data-label="${h(label)}" data-sug="${h(suggest(p))}">
+      <b>${p.port}</b><span>${h(label)}</span>${p.tunneled ? '<em>online already · adds a 2nd address</em>' : p.local ? "<em>this machine only</em>" : ""}</button>`;
+  };
+  const body = () => {
+    if (st.step === 1) return `<h3>What should go online?</h3><p class="muted">Running on this machine right now. Pick one, or type another port or machine.</p>
+      <div class="wz-grid">${st.ports == null ? '<div class="wz-wait"><span class="spin"></span> Looking at what is running…</div>' : st.ports.length ? st.ports.slice(0, 30).map(card).join("") : '<p class="muted small">Nothing is listening here that Burrow could publish.</p>'}</div>
+      <div class="wz-hand"><span class="faint">Or by hand:</span><input class="input mono" id="wzHost" value="${h(st.host)}" placeholder="127.0.0.1" aria-label="Machine" spellcheck="false"><span class="faint">:</span><input class="input mono" id="wzPort" value="${h(st.port)}" placeholder="port" inputmode="numeric" maxlength="5" aria-label="Port"></div>
+      <div class="wz-other"><button type="button" class="wg-link" data-wz="clone">Clone a link instead</button>${pagesOn() ? '<button type="button" class="wg-link" data-wz="site">Add a Pages site</button>' : ""}</div>`;
+    if (st.step === 2) return `<h3>Where should it answer?</h3><p class="muted">Its address. Leave it empty for ${h(wildNaming() ? "the port number" : "the default name")}.</p>
+      <label class="field"><span>Address</span><div class="addr"><input class="input mono" id="wzSub" maxlength="40" value="${h(st.sub)}" placeholder="${h(S.mode === "domain" ? (wildNaming() ? String(st.port) : defaultLabel(st.port)) : "grafana")}" spellcheck="false" autocapitalize="none">${domainPick(st.domain).replace('id="fDomain"', 'id="wzDomain"')}</div></label>
+      <div class="wz-addr mono">${h(addr())}</div>
+      ${twin() ? `<p class="note-warn small">Port ${h(st.port)} is already online at ${h(twin().host || keyName(twin()))}: this makes a second address for it, with its own name and who can open it${st.sub ? "" : ", so give it a name"}.</p>` : ""}
+      <label class="field"><span>Name <span class="faint">(optional: what the list calls it)</span></span><input class="input" id="wzName" maxlength="60" value="${h(st.name)}" placeholder="${h(st.pick?.label && !/^a /.test(st.pick.label) ? st.pick.label : "")}"></label>`;
+    return `<h3>Who can open it?</h3>
+      <div class="wz-who">${WZ_WHO.map(([v, t, d]) => `<button type="button" class="wz-opt${st.access === v ? " on" : ""}" data-wz="who" data-v="${v}"><i class="tl-tick"></i><span><b>${h(t)}</b><span>${h(d)}</span></span></button>`).join("")}</div>
+      ${st.access === "password" ? pwFields(false) : ""}
+      <div class="wz-sum"><div><span>What</span><b class="mono">${h(st.host)}:${h(st.port)}</b>${st.pick?.label ? `<em>${h(st.pick.label)}</em>` : ""}</div><div><span>Where</span><b class="mono">${h(addr())}</b></div>
+        <div><span>Who</span><b>${h(WZ_WHO.find(([v]) => v === st.access)[1])}</b></div></div>`;
+  };
+  const paint = () => {
+    const m = S.modal?.querySelector(".modal"); if (!m) return;
+    m.querySelector(".wz-body").innerHTML = body();
+    m.querySelector(".wz-dots").innerHTML = dots();
+    m.querySelector("#wzBack").hidden = st.step === 1;
+    m.querySelector("#wzNext").textContent = st.step === 3 ? "Create tunnel" : "Next";
+    m.querySelector("#wzErr").textContent = st.err;
+    const f = m.querySelector(st.step === 1 ? "#wzPort" : st.step === 2 ? "#wzSub" : "#fPw");
+    if (f && st.step !== 1) f.focus();
+  };
+  const read = () => {
+    const v = (id) => S.modal?.querySelector(id)?.value;
+    if (st.step === 1) { st.host = (v("#wzHost") ?? st.host).trim() || "127.0.0.1"; st.port = (v("#wzPort") ?? st.port).trim(); }
+    if (st.step === 2) { st.sub = (v("#wzSub") ?? st.sub).trim().toLowerCase(); st.name = (v("#wzName") ?? st.name).trim(); const d = S.modal?.querySelector("#wzDomain"); if (d) st.domain = d.value; }
+  };
+  openModal(`<div class="wz"><div class="wz-top"><h2>New tunnel</h2><div class="wz-dots">${dots()}</div></div>
+      <form id="wzF" autocomplete="off"><div class="wz-body">${body()}</div>
+      <div class="err-msg" id="wzErr"></div>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-act="close">Cancel</button><span class="spacer"></span><button type="button" class="btn" id="wzBack" hidden>Back</button><button class="btn primary" id="wzNext">Next</button></div></form></div>`, (sc) => {
+    const m = sc.querySelector(".modal"); m.classList.add("wide", "wz-modal");
+    m.addEventListener("input", (e) => {
+      if (e.target.id === "wzPort" || e.target.id === "wzHost") { st.pick = null; m.querySelectorAll(".wz-found.on").forEach((x) => x.classList.remove("on")); }
+      if (e.target.id === "wzSub") { st.sub = e.target.value.trim().toLowerCase(); m.querySelector(".wz-addr").textContent = addr(); }
+    });
+    m.addEventListener("change", (e) => { if (e.target.id === "wzDomain") { st.domain = e.target.value; m.querySelector(".wz-addr").textContent = addr(); } });
+    m.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-wz]"); if (!b) return;
+      const a = b.dataset.wz;
+      if (a === "pick") { st.pick = { port: b.dataset.port, label: b.dataset.label }; st.port = b.dataset.port; st.host = b.dataset.host; if (!st.sub && b.dataset.sug && !(S.list || []).some((t) => t.sub === b.dataset.sug)) st.sub = b.dataset.sug; st.err = ""; st.step = 2; paint(); }
+      if (a === "who") { st.access = b.dataset.v; paint(); }
+      if (a === "clone") { closeModal(); tunnelForm(null, null, { mode: "clone" }); }
+      if (a === "site") { closeModal(); tunnelForm(null, null, { site: true }); }
+    });
+    m.querySelector("#wzBack").addEventListener("click", () => { read(); st.err = ""; st.step--; paint(); });
+    m.querySelector("#wzF").addEventListener("submit", async (e) => {
+      e.preventDefault(); read(); st.err = "";
+      if (st.step === 1) {
+        if (!/^\d{1,5}$/.test(st.port) || Number(st.port) < 1 || Number(st.port) > 65535) { st.err = "Pick something above, or type a port (1–65535)."; return paint(); }
+        st.step = 2; return paint();
+      }
+      if (st.step === 2) {
+        if (st.sub && !/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(st.sub)) { st.err = "An address is letters, digits and dashes, like jellyfin."; return paint(); }
+        if (twin() && !st.sub) { st.err = `Port ${st.port} is online already: give this second address a name.`; return paint(); }
+        st.step = 3; return paint();
+      }
+      const btn = m.querySelector("#wzNext"); btn.disabled = true; btn.textContent = "Creating…";
+      try {
+        const pw = st.access === "password" ? await sealedPw(m, true) : {};
+        const body = { port: st.port, targetHost: st.host, name: st.name || (st.pick?.label && !/^a /.test(st.pick.label) ? st.pick.label : ""), access: st.access, sub: st.sub || null, ...pw };
+        if (st.domain) body.domain = st.domain;
+        const res = await api("/__gate/api/tunnels", { method: "POST", body: JSON.stringify(body) });
+        S.ports = null; closeModal();
+        toast(`${res.host || keyName(res)} is live, behind ${res.access === "password" ? "its password" : res.access === "public" ? "nothing: it's public" : "your login"}`);
+        go("detail", res.port);
+      } catch (ex) { st.err = ex.message; btn.disabled = false; paint(); }
+    });
+    if (st.ports == null) api("/__gate/api/ports").then(({ ports }) => { S.ports = st.ports = ports.filter((p) => p.port <= 65535); if (st.step === 1) paint(); }).catch(() => { st.ports = []; if (st.step === 1) paint(); });
+  });
+}
+
 async function tunnelForm(edit, preset, opts = {}) {
   const t = edit || { access: "login", targetHost: "127.0.0.1", scheme: "auto", preserveHost: false, ...(preset || {}) };
   if (!S.pattern || !S.domains) { try { const r = await api("/__gate/api/tunnels"); S.mode = r.mode; S.pattern = r.pattern; S.domains = r.domains || []; } catch { /* the form still works */ } }
@@ -1400,7 +1504,7 @@ async function tunnelForm(edit, preset, opts = {}) {
   const siteOnly = !edit && !!opts.site;
   const canSite = !edit && !siteOnly && pagesOn();
   // probe: what the pasted link said about itself ({host, access, name} | {error}) for a clone
-  const st = { mode: isSite || siteOnly ? "site" : isClone ? "clone" : "port", access: t.access || "login",
+  const st = { mode: isSite || siteOnly ? "site" : isClone || (!edit && opts.mode === "clone") ? "clone" : "port", access: t.access || "login",
                probe: isClone ? { host: t.clone.host, access: t.clone.access, name: t.clone.name, url: t.clone.url } : null, probing: null };
   const noPublic = () => st.mode === "site" || (st.mode === "clone" && st.probe?.access === "password");
   const kinds = [["port", "A port"], ["clone", "Clone a link"], ...(canSite ? [["site", `Pages site <span class="pill exp">experimental</span>`]] : [])];
@@ -1809,7 +1913,7 @@ P.on(document, "click", async (e) => {
       catch (ex) { toast(ex.message); }
       S.reachBusy = false; render();
     }
-    else if (act === "new") tunnelForm();
+    else if (act === "new") tunnelWizard();
     else if (act === "site-new") tunnelForm(null, null, { site: true });
     else if (act === "close") closeModal();
     else if (act === "copy") { e.stopPropagation(); await navigator.clipboard.writeText(el.dataset.text); toast("Link copied"); }
@@ -1931,7 +2035,7 @@ const K = { V, S, hooks, P, get app() { return app; }, $, h, api, go, render, dr
             downCards, loadDown, reachCard, pagesOn, isSite, panelCtx, wirePanels, loadPanels, siteRow, pagesCard, integCard, deskLinks, deskCard,
             addonHero, addonSteps, bridgePanel, adCard, foundRow, renderList0, card0, subtabs0, renderDetail0, renderInteg0, renderAddons0,
             renderAddon0, renderShield0, renderExt0, paint0, render0, transition0, spark0, bars0, lines0, toast0, tunnelForm, passwordForm,
-            confirmDelete, fbPanel, intelBadge, shieldBadge, bulwark, zoneName, defaultLabel, previewText, accessSeg, pwFields, wildNaming, patternHtml,
+            confirmDelete, tunnelWizard, fbPanel, intelBadge, shieldBadge, bulwark, zoneName, defaultLabel, previewText, accessSeg, pwFields, wildNaming, patternHtml,
             AU, addonUpdCard, addonUpdClick, rootRun, rootChip, FLEET, distroLogo, distroLabel, chrome };
 applyExt("tunnels", await loadExt("tunnels"), K);
 
