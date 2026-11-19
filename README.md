@@ -338,6 +338,15 @@ A tunnel can sit on another port of an address: `nex2.tunnel.example.com:8080` i
 - **On this machine**, Aegis listens on the port. Visitors from outside need it forwarded on your router; Aegis doesn't ask for that.
 - Ports from 1024 up, except the ones browsers refuse to open. Which tunnel a request is for comes from the port it arrived on, never from what its Host header claims, and a tunnel's own password or login holds on each port separately.
 
+### Raw TCP and UDP: game servers, SSH, WireGuard, Minecraft
+
+A tunnel of kind `tcp` or `udp` puts a port on your network on a public port of your VPS: `203.0.113.7:25565`, and `mc.tunnel.example.com:25565` while the wildcard points at the VPS. Cloudflare can't carry raw TCP or UDP publicly, so these always go through Aegis Relay (**Settings → Domain → Your VPS**, agent 1.9, which Aegis sends over the link by itself).
+
+- **One stream home.** The agent listens on the public port and carries every connection, and every UDP session, home over a single stream inside the SSH link it already has (a signed control call, upgraded), so nothing changes in sshd. Each TCP connection has a window of its own: a slow player waits without holding up the others, and neither end buffers more than that. UDP travels inside the same stream; a WireGuard path for it, without TCP underneath, is left for later.
+- **No login is possible for raw TCP or UDP**, so a tunnel is **public** or open to an **allow-list** of addresses (`203.0.113.0/24`, `2001:db8::/32`), checked on the VPS before anything reaches this machine. Addresses the VPS's edge has banned (a guard addon like Bulwark sends that list) are turned away too. Each tunnel has limits: connections or sessions at once (in all, and per address), new ones a minute per address, and datagrams a second per UDP session; a UDP session ends after a minute with nothing either way.
+- **Ports are yours to pick:** 1024 to 65535, or a lower one once the VPS says it's free there (22 works when sshd listens elsewhere). Never 80, 443, the VPS's SSH port or the relay's own; TCP and UDP on the same number are two different ports. `ufw` or `firewalld` are opened and closed for you; a cloud provider's own firewall is yours to open.
+- There's no form for them in the dashboard yet: use the API (`POST /tunnels {kind: "tcp", publicPort, targetHost, targetPort, access: "public"}`, see [docs/API.md](docs/API.md)) or the control socket. `GET /tunnels` lists them under `l4` with live numbers: open connections, bytes each way, the last activity, and what the VPS turned away.
+
 ## ⬆️ Updates
 
 <p align="center"><img src="docs/screenshots/update.png" alt="An update waiting: the green card" width="100%"></p>

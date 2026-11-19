@@ -75,6 +75,25 @@ WebSockets work the same way.
 | `GET /tunnels/naming` · `PUT /tunnels/naming` | record per tunnel, or one wildcard; where visitors arrive |
 | `POST /module {burrow: bool}` | Burrow on or off |
 
+Raw TCP and UDP (game servers, SSH, WireGuard, Minecraft) go through your VPS (Settings → Domain →
+Your VPS; its agent 1.9+), which answers on the tunnel's public port: `<vps>:<publicPort>`, and
+`<sub>.<zone>:<publicPort>` while the wildcard points at the VPS. No login is possible for raw TCP or
+UDP, so such a tunnel is `"public"` or an allow-list of addresses, checked on the VPS before anything
+reaches this machine, with limits on how many connect and how fast. The same routes take them; the
+`<port>` is the key the tunnel got (70001…), and `GET /tunnels` lists them under `l4`, apart from the websites.
+
+| Call | |
+|---|---|
+| `POST /tunnels` | `{kind: "tcp"\|"udp", publicPort, targetHost?, targetPort?, name?, sub?, access: "public"\|"allowlist", allow?: ["203.0.113.0/24", …], limits?: {maxSessions, perIp, newPerMin, pps}}` |
+| `PATCH /tunnels/<key>` | any of those but `kind`, and `{enabled, resetStats}` |
+| `GET /tunnels/<key>` | one, with who connected (`clientList`) |
+| `GET /tunnels/l4` | all of them, with the VPS, its agent and the stream home: `{tunnels, vps, agent, link, defaults, note}` |
+
+Each comes with `address`, `listener` (on the VPS: `state`, `error`, `open`, `conns`, `refused`,
+`limited`, `offline`, `dropped`, bytes) and `live` (here: `open`, `total`, `bytesIn`, `bytesOut`, `last`).
+Ports 80, 443, the VPS's SSH and the relay's own are never a tunnel's; one below 1024 is taken only
+once the VPS says it's free there.
+
 ### Addons
 | Call | |
 |---|---|

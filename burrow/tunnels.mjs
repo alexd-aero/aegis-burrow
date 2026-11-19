@@ -73,6 +73,15 @@
 //
 // Everything a tunnel does is counted here: requests, bytes, status codes,
 // latency, WebSockets, and every client that used it.
+//
+// Raw TCP and UDP tunnels (kind "tcp" / "udp", burrow/l4.mjs) are kept apart,
+// in this.l4, keyed like sites (70001…): they have no name to route by, no page,
+// no login and nothing HTTP, so nothing above ever sees them (list() is HTTP
+// tunnels only; listL4() is theirs). They always go through your VPS, which
+// answers on their public port (<vps>:<publicPort>), and their counters are live
+// ones: open connections or sessions, bytes each way, the last activity, and
+// what the VPS turned away. tunnels.json keeps them under "l4", which an older
+// Aegis ignores rather than mistaking them for websites.
 
 import { request as httpRequest, Agent as HttpAgent } from "node:http";
 import { request as httpsRequest, Agent as HttpsAgent } from "node:https";
@@ -86,6 +95,7 @@ import { isIP } from "node:net";
 import { Edge } from "./edge.mjs";
 import { WorkerFront } from "./workerfront.mjs";
 import { inspectClone, cloneKey, CLONE_HEADER } from "./clone.mjs";
+import { cleanL4, L4_NO_VPS, L4_NO_LOGIN, L4_LIMITS } from "./l4.mjs";
 
 const MINUTES = 120;            // per-minute history kept
 const SECONDS = 90;             // per-second history for the live chart
@@ -265,6 +275,15 @@ export class TunnelManager {
     this.log = log || console.log;
     this.tunnels = new Map();     // port -> config
     this.live = new Map();        // port -> runtime (stats, clients, recent, sockets, health)
+    // raw TCP and UDP (burrow/l4.mjs): kept apart from the HTTP tunnels; Aegis wires the hooks
+    this.l4 = new Map();          // key -> {port: key, kind, publicPort, targetHost, targetPort, access, allow, limits, name, sub, enabled, created}
+    this.l4live = new Map();      // key -> {open, total, bytesIn, bytesOut, failed, dropped, last, peers}
+    this.l4Agent = { at: null, listeners: {}, home: null, error: null };   // what the VPS's agent said last
+    this.l4Env = () => ({ host: null, sshPort: 22, reserved: [] });       // the VPS: its address, SSH port, the agent's own ports
+    this.beforeL4 = null;         // ({kind, publicPort, low, key}) => throws when that port can't be had on the VPS
+    this.onL4 = null;             // () => the table changed
+    this.l4Kick = null;           // (key, ip) => connections dropped
+    this.l4LinkView = null;       // () => the stream home: {state, since, error, …}
     mkdirSync(join(dataDir, "favicons"), { recursive: true });
     this.extras = [];             // other domains: [{zone, label, picked, root, wilds, fixed}] (domains.mjs)
     this.taken = () => new Set(); // names on a zone with a record of their own
@@ -456,6 +475,7 @@ export class TunnelManager {
     if (this.forbidden.has(n)) throw new Error(`Port ${n} is Aegis's own.`);
     const taken = this.portChild(p.port, n);
     if (taken != null && taken !== self) throw new Error(`${this.hostFor(p.port)} already has port ${n}.`);
+    for (const x of this.l4.values()) if (x.kind === "tcp" && x.publicPort === n) throw new Error(`Port ${n} is a TCP tunnel's (${x.name || x.port}) on your VPS.`);
     return { parent: p.port, publicPort: n };
   }
   matchName(host) {
@@ -484,6 +504,7 @@ export class TunnelManager {
     try {
       const cfg = JSON.parse(readFileSync(this.file("tunnels.json"), "utf8"));
       for (const t of cfg.tunnels || []) { delete t.blockTypes; this.tunnels.set(t.port, t); }   // 2.32's file-type blocking is gone
+      for (const t of cfg.l4 || []) if ((t?.kind === "tcp" || t?.kind === "udp") && Number.isInteger(t.port)) this.l4.set(t.port, t);
     } catch { /* first run */ }
     let saved = {};
     try { saved = JSON.parse(readFileSync(this.file("metrics.json"), "utf8")); } catch { /* none */ }
@@ -496,7 +517,7 @@ export class TunnelManager {
       renameSync(tmp, this.file(name));
     };
     try {
-      write("tunnels.json", { tunnels: [...this.tunnels.values()] });
+      write("tunnels.json", { tunnels: [...this.tunnels.values()], l4: [...this.l4.values()] });
       const m = {};
       for (const [port, rt] of this.live) {
         m[port] = { stats: rt.stats, clients: [...rt.clients.values()].map(({ sockets, ...c }) => ({ ...c, active: 0 })),
@@ -561,6 +582,7 @@ export class TunnelManager {
   }
 
   async create(spec) {
+    if (spec.kind === "tcp" || spec.kind === "udp") return this.createL4(spec);
     if (spec.site) return this.createSite(spec);
     if (spec.clone) return this.createClone(spec);
     const port = Number(spec.port);
@@ -597,7 +619,7 @@ export class TunnelManager {
   // a site's, a clone's or a mirror's key: the first free one above 65535
   freeKey() {
     let port = SITE_BASE + 1;
-    while (this.tunnels.has(port)) port++;
+    while (this.tunnels.has(port) || this.l4.has(port)) port++;
     if (port > 99999) throw new Error("That's a lot of sites and clones. Remove one first.");
     return port;
   }
@@ -678,6 +700,7 @@ export class TunnelManager {
   }
 
   async update(port, patch) {
+    if (this.l4.has(Number(port))) return this.updateL4(this.l4.get(Number(port)), patch);
     const t = this.get(port);
     if (!t) throw new Error("No such tunnel.");
     if ((t.kind === "site" || t.kind === "clone") && "sub" in patch && this.domain && !patch.sub) throw new Error(`A ${t.kind} needs an address of its own.`);
@@ -751,6 +774,7 @@ export class TunnelManager {
   }
 
   async remove(port) {
+    if (this.l4.has(Number(port))) return this.removeL4(this.l4.get(Number(port)));
     const t = this.get(port);
     if (!t) throw new Error("No such tunnel.");
     // the ports on its address go with it
@@ -1071,6 +1095,7 @@ export class TunnelManager {
   }
 
   kick(port, ip) {
+    if (this.l4.has(Number(port))) return this.l4Kick?.(Number(port), ip || null) || 0;
     const rt = this.live.get(Number(port));
     if (!rt) return 0;
     let n = 0;
@@ -1080,6 +1105,126 @@ export class TunnelManager {
       c.sockets.clear();
     }
     return n;
+  }
+
+  // ------------------------------------------------------------- raw TCP and UDP (burrow/l4.mjs)
+  //   create  {kind: "tcp"|"udp", publicPort, targetHost?, targetPort?, access?: "public"|"allowlist", allow?: [cidr], limits?, name?, sub?}
+  //   update  any of those but kind, and {enabled, resetStats}
+  async createL4(spec) {
+    const env = this.l4Env();
+    if (!env.host) throw new Error(L4_NO_VPS);
+    if (this.l4.size >= 64) throw new Error("That's 64 TCP and UDP tunnels already, as many as your VPS's agent carries. Remove one first.");
+    const c = cleanL4(spec, null, { env, taken: (kind, p) => this.l4Taken(kind, p, null) });
+    const sub = this.l4Sub(spec.sub);
+    await this.checkL4Port(c, null);
+    const { low, ...fields } = c;
+    const t = { port: this.freeKey(), ...fields, sub, enabled: true, created: now() };
+    this.l4.set(t.port, t);
+    this.l4Live(t.port);
+    this.save();
+    this.log("tunnels: created", t.port, "->", `${t.kind}://${t.targetHost}:${t.targetPort}`, "on the VPS's port", t.publicPort, t.access === "public" ? "public" : `for ${t.allow.length} address range(s)`);
+    this.onL4?.();
+    return this.l4Summary(t);
+  }
+  async updateL4(t, patch) {
+    if (["kind", "publicPort", "targetHost", "targetPort", "access", "allow", "limits"].some((k) => k in patch)) {
+      const c = cleanL4(patch, t, { env: this.l4Env(), taken: (kind, p) => this.l4Taken(kind, p, t.port) });
+      await this.checkL4Port(c, t);
+      const { low, name, ...fields } = c;
+      Object.assign(t, fields);
+    }
+    if ("name" in patch) t.name = String(patch.name || "").slice(0, 60);
+    if ("sub" in patch) t.sub = this.l4Sub(patch.sub);
+    if ("enabled" in patch) { t.enabled = !!patch.enabled; if (!t.enabled) this.l4Kick?.(t.port, null); }
+    if (patch.resetStats) this.l4live.delete(t.port);
+    this.save();
+    this.onL4?.();
+    return this.l4Summary(t);
+  }
+  async removeL4(t) {
+    this.l4.delete(t.port);
+    this.l4live.delete(t.port);
+    this.save();
+    this.l4Kick?.(t.port, null);
+    this.onL4?.();
+    this.log("tunnels: removed", t.port, `(${t.kind}, the VPS's port ${t.publicPort})`);
+    return { removed: t.port, dns: "none" };
+  }
+  // why that port can't be this tunnel's (another's has it), or null
+  l4Taken(kind, port, self) {
+    for (const x of this.l4.values()) if (x.port !== self && x.kind === kind && x.publicPort === port) return `Port ${port}/${kind} on your VPS is already ${x.name ? `"${x.name}"` : `tunnel ${x.port}`}'s.`;
+    if (kind === "tcp" && this.portsSupport().via === "relay" && this.publicPorts().includes(port)) return `Port ${port} is a website tunnel's (name:${port}) on your VPS.`;
+    return null;
+  }
+  // A port below 1024 is only taken once the VPS says it's free there; any other is
+  // asked about when the VPS can be (else its listener says how it went, later).
+  async checkL4Port(c, was) {
+    if (was && was.publicPort === c.publicPort) return;
+    if (this.beforeL4) return this.beforeL4({ kind: c.kind, publicPort: c.publicPort, low: c.low, key: was?.port ?? null });
+    if (c.low) throw new Error("Ports below 1024 are only taken once your VPS says the port is free there, and it can't be asked right now. Pick a port from 1024 to 65535, or try again once it's connected.");
+  }
+  // a name for the address (<sub>.<zone>:<port>): nothing routes by it, so it only has to look right
+  l4Sub(sub) {
+    if (sub == null || sub === "") return null;
+    let s = String(sub).trim().toLowerCase().replace(/\.$/, "");
+    if (this.domain && s.endsWith("." + this.wbase)) s = s.slice(0, -this.wbase.length - 1);
+    if (!SUB_RE.test(s)) throw new Error("A name is 1-40 letters, digits and dashes (not at the ends), like mc.");
+    return s;
+  }
+  // <sub>.<zone>:<port>, while the wildcard points at the VPS (any name under it reaches it, on any port)
+  l4Named(t) {
+    const n = this.naming, env = this.l4Env();
+    if (!t.sub || !this.wildcard || !n.relay || n.relay !== env.host) return null;
+    if (n.certs !== "relay" && !(n.certs === "self" && n.route === "vps")) return null;
+    return `${t.sub}.${this.wbase}:${t.publicPort}`;
+  }
+  l4Live(key) {
+    if (!this.l4live.has(key)) this.l4live.set(key, { open: 0, total: 0, bytesIn: 0, bytesOut: 0, failed: 0, dropped: 0, last: null, peers: new Map() });
+    return this.l4live.get(key);
+  }
+  // for the stream home: the tunnel a connection is for, while it's on
+  l4Target(key) { const t = this.l4.get(Number(key)); return t && t.enabled ? t : null; }
+  l4Wanted() { for (const t of this.l4.values()) if (t.enabled) return true; return false; }
+  // what the agent is told (POST /l4): every tunnel that's on, and the SSH port it must leave alone
+  l4Table() {
+    const env = this.l4Env();
+    return { tunnels: [...this.l4.values()].filter((t) => t.enabled).sort((a, b) => a.port - b.port)
+               .map((t) => ({ key: t.port, kind: t.kind, port: t.publicPort, allow: t.access === "public" ? null : t.allow, limits: t.limits })),
+             reserved: [Number(env.sshPort) || 22] };
+  }
+  // the agent's answer ({home, listeners}), or {error}
+  setL4Agent(r) {
+    this.l4Agent = r && r.listeners ? { at: now(), listeners: r.listeners, home: r.home || null, error: null }
+      : { at: now(), listeners: {}, home: null, error: r?.error || "no answer from your VPS" };
+  }
+  listL4() { return [...this.l4.values()].sort((a, b) => a.port - b.port).map((t) => this.l4Summary(t)); }
+  l4Status() {
+    const env = this.l4Env();
+    return { vps: env.host || null, agent: { at: this.l4Agent.at, error: this.l4Agent.error, home: this.l4Agent.home }, link: this.l4LinkView?.() || null,
+             defaults: L4_LIMITS, note: L4_NO_LOGIN };
+  }
+  l4Summary(t) {
+    const env = this.l4Env(), rt = this.l4Live(t.port), A = this.l4Agent, l = A.listeners?.[t.port];
+    const host = env.host ? (isIP(env.host) === 6 ? `[${env.host}]` : env.host) : null;
+    const address = host ? `${host}:${t.publicPort}` : null, named = this.l4Named(t);
+    const listener = !t.enabled ? { state: "off", error: null }
+      : l ? { state: l.state, error: l.error || null, open: l.open, conns: l.conns, refused: l.refused, limited: l.limited, offline: l.offline,
+              dropped: l.dropped, bytesIn: l.bytesIn, bytesOut: l.bytesOut, last: l.last, at: A.at }
+      : { state: A.error ? "error" : "pending", error: A.error || null, at: A.at };
+    const th = isIP(t.targetHost) === 6 ? `[${t.targetHost}]` : t.targetHost;
+    return {
+      port: t.port, kind: t.kind, name: t.name, sub: t.sub || null, enabled: t.enabled, created: t.created, via: "relay",
+      publicPort: t.publicPort, targetHost: t.targetHost, targetPort: t.targetPort, target: `${t.kind}://${th}:${t.targetPort}`,
+      url: null, host: address, address, named, addresses: [address, named].filter(Boolean),
+      access: t.access, allow: t.allow, limits: t.limits,
+      listener,
+      live: { open: rt.open, total: rt.total, bytesIn: rt.bytesIn, bytesOut: rt.bytesOut, failed: rt.failed, dropped: rt.dropped, last: rt.last, peers: rt.peers.size },
+    };
+  }
+  l4Details(t) {
+    const rt = this.l4Live(t.port);
+    return { ...this.l4Summary(t), note: L4_NO_LOGIN,
+             clientList: [...rt.peers.values()].map((p) => ({ ...p })).sort((a, b) => (b.open - a.open) || (b.last - a.last)).slice(0, 200) };
   }
 
   // ------------------------------------------------------------- views
@@ -1121,6 +1266,7 @@ export class TunnelManager {
   }
 
   details(port) {
+    if (this.l4.has(Number(port))) return this.l4Details(this.l4.get(Number(port)));
     const t = this.get(port);
     if (!t) return null;
     const rt = this.runtime(t.port);

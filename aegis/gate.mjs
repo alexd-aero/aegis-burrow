@@ -55,6 +55,7 @@ import { CHECK_PATH } from "../burrow/edge.mjs";
 import { readProxyHeader } from "../burrow/proxyproto.mjs";
 import { createServer as createNetServer, connect as netConnect, isIP } from "node:net";
 import { RelayLink, AGENT_VERSION, visitorPage, verify as relayVerify } from "../burrow/relaylink.mjs";
+import { L4Home } from "../burrow/l4.mjs";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { checkLock, cleanNaming } from "../burrow/tunnels.mjs";
 import { Serveo } from "../burrow/serveo.mjs";
@@ -2880,13 +2881,16 @@ relayServer.on("upgrade", (req, socket, head) => {
 });
 relayServer.keepAliveTimeout = 65000;
 relayServer.on("error", (e) => log(`relay: 127.0.0.1:${RELAY_LINK_PORT}:`, e.message));
-const relayWanted = () => {
+// do the websites (the HTTPS tunnels) go through the VPS? (the doctor and the fallbacks check that way in)
+const relayCarriesWeb = () => {
   const n = tunnels.naming, v = relayLink.state.vps;
   if (!relayLink.configured() || !burrow.on || !v) return false;
   if (burrow.domains.wantsRelay()) return true;            // another domain's tunnels go through the VPS
   if (!tunnels.domain || n.mode !== "wildcard" || n.relay !== v.host) return false;
   return n.certs === "relay" || (n.certs === "self" && (n.route === "vps" || tunnels.edge.target()?.via === "relay"));
 };
+// is the link needed: for the websites, or for raw TCP and UDP tunnels (burrow/l4.mjs), which only ever go that way
+const relayWanted = () => relayCarriesWeb() || (relayLink.configured() && burrow.on && !!relayLink.state.vps && tunnels.l4Wanted());
 const relayListen = () => relayServer.listening ? Promise.resolve() : new Promise((resolve, reject) => {
   const fail = (e) => reject(new Error(`the relay listener (127.0.0.1:${RELAY_LINK_PORT}) couldn't start: ${e.message}`));
   relayServer.once("error", fail);
@@ -2978,7 +2982,70 @@ async function relayMachine({ bringUp = false } = {}) {
   } finally { relayMachineBusy = false; superviseRelay(); }
 }
 setTimeout(() => relayMachine({ bringUp: true }).catch(() => {}), 90000).unref();
-relayLink.onUp = () => { relayUp().catch(() => {}).finally(() => standby.tick().catch(() => {})); };
+relayLink.onUp = () => { relayUp().catch(() => {}).finally(() => { standby.tick().catch(() => {}); l4Sent = null; l4Sync().catch(() => {}); }); };
+// ---------- raw TCP and UDP through your VPS (burrow/l4.mjs, relay/l4.mjs; agent 1.9+) ----------
+// Cloudflare can't carry raw TCP or UDP publicly, so these tunnels always go
+// through the VPS: its agent listens on each one's public port and hands every
+// connection (and every UDP session) home over one stream inside the link, which
+// this machine connects to the tunnel's target. The agent learns the table over
+// the signed control API (POST /l4); the stream is a signed control call
+// (GET /l4/link) that this machine makes through the link's -L forward, upgraded.
+// (Burrow switched off: no address answers, these included; they're kept for when it's on again)
+const l4home = new L4Home({ dial: () => relayLink.dialL4(), target: (key) => (burrow.on ? tunnels.l4Target(key) : null), stats: (key) => tunnels.l4Live(key), log });
+tunnels.l4Env = () => {
+  const S = relayLink.state;
+  return { host: relayLink.configured() ? S.vps.host : null, sshPort: S.vps?.port || 22, reserved: [S.remotePort, S.controlPort, S.httpPort].filter(Boolean) };
+};
+tunnels.l4LinkView = () => ({ ...l4home.view(), agent: relayLink.agent?.version || null, ready: relayLink.can("l4"), needs: AGENT_VERSION });
+tunnels.l4Kick = (key, ip) => l4home.kick(key, ip);
+// Is the port free on the VPS? Asked whenever the agent can say; a port below 1024 is
+// only taken once it has. (One a tunnel of ours holds there is the table's to move.)
+tunnels.beforeL4 = async ({ kind, publicPort, low }) => {
+  if (relayLink.link.state === "up" && !relayLink.can("l4")) await agentUpdateOnce();
+  if (relayLink.link.state === "up" && relayLink.can("l4")) {
+    const r = await relayLink.probeL4(kind, publicPort);
+    if (!r.free && r.tunnel == null) throw new Error(r.why || `Port ${publicPort}/${kind} isn't free on your VPS.`);
+    return;
+  }
+  const why = !relayLink.configured() ? "no VPS is linked" : relayLink.link.state !== "up" ? "it isn't connected right now"
+    : `its agent (${relayLink.agent?.version || "?"}) can't say yet: it needs ${AGENT_VERSION}, which is on its way`;
+  if (low) throw new Error(`Ports below 1024 are only taken once your VPS says the port is free there, and ${why}. Try again in a minute, or pick a port from 1024 to 65535.`);
+};
+// an older agent: this Aegis's goes over, one update at a time (the ports' own wait on the same flag)
+function agentUpdateOnce() {
+  if (relayPorts.updating || relayLink.outdated() !== "update") return null;
+  relayPorts.updating = true;
+  return relayLink.updateAgent().catch((e) => log("relay: couldn't update the agent:", e.message))
+    .finally(() => { setTimeout(() => { relayPorts.updating = false; }, 30e3); });
+}
+let l4Sent = null, l4Busy = false, l4Asked = 0;
+async function l4Sync() {
+  const up = relayLink.link.state === "up", want = burrow.on && tunnels.l4Wanted();
+  l4home.want(up && want && relayLink.can("l4"));
+  if (l4Busy || !up) return;
+  if (!relayLink.can("l4")) {
+    if (!want) return;
+    agentUpdateOnce();
+    tunnels.setL4Agent({ error: relayLink.outdated() === "reinstall" ? "The agent on your VPS is too old to update itself: run the install command again (Settings → Domain → Your VPS)."
+      : `The agent on your VPS is ${relayLink.agent?.version || "not known yet"}; TCP and UDP tunnels need ${AGENT_VERSION}, which is on its way.` });
+    return;
+  }
+  const table = burrow.on ? tunnels.l4Table() : { ...tunnels.l4Table(), tunnels: [] }, key = JSON.stringify(table);
+  if (!want && (key === l4Sent || relayLink.agent?.l4?.listeners === 0)) return;      // nothing to carry, nothing left to take down
+  if (key === l4Sent && Date.now() - l4Asked < 15000) return;
+  l4Busy = true;
+  try {
+    tunnels.setL4Agent(key === l4Sent ? await relayLink.l4Status() : await relayLink.syncL4(table));
+    l4Sent = key; l4Asked = Date.now();
+  } catch (e) {
+    l4Sent = null; l4Asked = Date.now();
+    tunnels.setL4Agent({ error: e.message });
+    log("relay: couldn't set the TCP and UDP tunnels on the VPS:", e.message);
+  } finally { l4Busy = false; }
+}
+// a change: the link comes up for it (or goes, once nothing needs it, after the agent heard)
+tunnels.onL4 = () => { l4Sent = null; superviseRelay(); l4Sync().catch(() => {}).finally(() => superviseRelay()); };
+setInterval(() => l4Sync().catch(() => {}), 5000).unref();
 setInterval(() => { if (relayLink.link.state === "up") relayLink.control("GET", "/status").then((s) => { relayLink.agent = { ...s, at: Date.now() }; return relayUp(); }).catch(() => {}); }, 3600e3).unref();
 // other domains through your VPS (burrow/domains.mjs): the link, its address, its agent
 burrow.domains.useRelay({
@@ -3041,7 +3108,7 @@ function standbyHosts(t) {
 }
 function standbyWhy(t) {
   if (!relayLink.configured()) return "Your tunnels don't go through a VPS of yours (Settings → Domain → Your VPS). The fallback lives on that VPS, so there's nowhere to keep it.";
-  if (!relayWanted()) return "Your tunnels don't go through your VPS right now (Settings → Domain → Your VPS): the fallback is served from there.";
+  if (!relayCarriesWeb()) return "Your tunnels don't go through your VPS right now (Settings → Domain → Your VPS): the fallback is served from there.";
   if (relayLink.agent?.zones && !standbyHosts(t).length) return "This tunnel's address isn't one your VPS carries, so the VPS can't stand in for it.";
   if (relayLink.agent?.version && !relayLink.can("standby") && relayLink.outdated() === "reinstall") return `The agent on ${relayLink.state.vps.host} is ${relayLink.agent.version} and can't update itself: run its install command once more (Settings → Domain → Your VPS) to get fallbacks.`;
   return null;
@@ -3052,7 +3119,7 @@ standby.start();
 // The relay doctor: checks the way in from the outside (HTTPS to the VPS, a name
 // of ours, back through the link to this gate) and fixes what it can.
 relayDoctor = new RelayDoctor({
-  link: relayLink, dataDir: DATA, log, wanted: relayWanted, bringUp: () => verifyRelay(), gateId: relayGateId,
+  link: relayLink, dataDir: DATA, log, wanted: relayCarriesWeb, bringUp: () => verifyRelay(), gateId: relayGateId,
   // a standby that took over and holds the link: a refresh from here hands it back (fleet-ops standbySetup)
   standbyBack: () => {
     const m = fleet.list().find((x) => x.standby);
@@ -3083,7 +3150,7 @@ relayDoctor = new RelayDoctor({
   },
 });
 relayDoctor.start();
-setTimeout(() => { if (relayWanted()) relayDoctor.run({ reason: "start" }).catch(() => {}); }, 120e3).unref();
+setTimeout(() => { if (relayCarriesWeb()) relayDoctor.run({ reason: "start" }).catch(() => {}); }, 120e3).unref();
 async function relayRoute(method, path, readJson) {
   const ok = (json) => ({ status: 200, json });
   try {
@@ -3100,6 +3167,7 @@ async function relayRoute(method, path, readJson) {
     if (path === "/relay/check" && method === "POST") { await verifyRelay(); return ok({ ...relayLink.view(), wanted: relayWanted() }); }
     if (path === "/relay/forget" && method === "POST") {
       if (tunnels.wildcard && tunnels.naming.certs === "self" && tunnels.naming.route === "vps") return { status: 409, json: { error: "The tunnels go through this VPS: move them elsewhere first (Settings → Domain)." } };
+      if (tunnels.l4.size) return { status: 409, json: { error: `${tunnels.l4.size} TCP/UDP tunnel(s) answer on this VPS, and only there: remove them first (Burrow → Tunnels).` } };
       relayLink.forget(); superviseRelay(); return ok(relayLink.view());
     }
     if (path === "/relay/push" && method === "POST") return ok(await relayLink.pushCert({ ...tunnels.edge.cur, force: true }) || {});

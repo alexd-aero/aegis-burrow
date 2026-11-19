@@ -74,8 +74,21 @@
 // (Caddy takes just one) is left alone and reported in /status, for you to decide.
 // Agent 1.8+ needs Caddy for these; a relay that does TLS itself refuses them.
 //
+// Raw TCP and UDP (agent 1.9+, relay/l4.mjs): a tunnel of kind "tcp" or "udp"
+// has a public port here (game servers, SSH, WireGuard, Minecraft). POST /l4
+// (signed) says which, in full; the agent listens on each, checks who may connect
+// before anything goes home (public, or a list of addresses: no login is possible
+// for raw TCP or UDP), keeps each tunnel's limits, and carries every connection
+// and UDP session home over one stream: GET /l4/link, a signed control call your
+// Aegis makes through the link, upgraded. So sshd and the aegis-relay user's two
+// forwards stay as they are. 80, 443, SSH, the relay's own ports and anything
+// something else here uses are never a tunnel's. ufw or firewalld get the port
+// opened (and closed again), as for the other ports.
+//
 // One file, no dependencies, Node 18+. Config: /etc/aegis-relay/config.json.
 // Installed by the one-line command your Aegis shows (Settings → Domain).
+// (In the repository relay/l4.mjs is a file of its own; the agent your Aegis
+// ships has it inlined where it's imported below, so the agent stays one file.)
 
 import { createServer as httpServer, request as httpRequest } from "node:http";
 import { createServer as httpsServer } from "node:https";
@@ -85,9 +98,11 @@ import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, chmodSy
          createReadStream, createWriteStream } from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { join, dirname, sep, extname } from "node:path";
+// raw TCP and UDP: relay/l4.mjs is inlined in place of this line when the agent is shipped (burrow/relaylink.mjs agentCode)
+import { L4Edge } from "./l4.mjs";
 
-export const VERSION = "1.8.0";
-export const FEATURES = ["zones", "update", "edge", "fleet", "standby", "clock", "ports", "manual"];
+export const VERSION = "1.9.0";
+export const FEATURES = ["zones", "update", "edge", "fleet", "standby", "clock", "ports", "manual", "l4"];
 export const STANDBY_LIMITS = { files: 2000, bytes: 50 * 1024 * 1024 };
 const SUFFIX_RE = /^(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\.[a-z]{2,63}$/;
 const CONFIG = process.env.AEGIS_RELAY_CONFIG || "/etc/aegis-relay/config.json";
@@ -197,6 +212,18 @@ export function ensureSshd({ file = "/etc/ssh/sshd_config", run = execFileSync, 
   for (const unit of ["ssh", "sshd"]) { try { sh("systemctl", ["reload", unit]); break; } catch { /* the other name */ } }
   log(`sshd: aegis-relay's forward now listens on loopback only (was GatewayPorts ${val("gatewayports")}), and a dead link lets go (was ClientAliveInterval ${val("clientaliveinterval")})`);
   return { gatewayports: val("gatewayports"), clientaliveinterval: val("clientaliveinterval") };
+}
+
+// the ports sshd listens on here (as root it can say; else the usual one): never a tunnel's
+function sshdPorts(cfg) {
+  if (Array.isArray(cfg.sshPorts)) return cfg.sshPorts.map(Number).filter((p) => Number.isInteger(p) && p > 0);
+  if (cfg.sshd === false || process.getuid?.() !== 0) return [22];
+  try {
+    // (-C: with Match blocks, like the agent's own, some sshd versions want a connection to evaluate)
+    const out = String(execFileSync("sshd", ["-T", "-C", "user=root,host=localhost,addr=127.0.0.1"], { env: { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" }, stdio: ["ignore", "pipe", "pipe"], timeout: 15000 }));
+    const ports = [...out.matchAll(/^port (\d+)$/gmi)].map((m) => Number(m[1]));
+    return ports.length ? ports : [22];
+  } catch { return [22]; }
 }
 
 export function startAgent(cfg, { log = (...a) => console.log(new Date().toISOString(), ...a) } = {}) {
@@ -480,24 +507,24 @@ export function startAgent(cfg, { log = (...a) => console.log(new Date().toISOSt
   const reserved = new Set([cfg.controlPort, cfg.upstreamPort, cfg.httpPort, cfg.tlsPort || 443, 80, 443].filter(Boolean));
   const fwEnv = { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" };
   const fwRun = (cmd, args) => String(execFileSync(cmd, args, { env: fwEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 15000 }));
-  // -> true when a firewall here needed this port opened
-  function firewallOpen(p) {
+  // -> "ufw" / "firewalld" when a firewall here needed this port opened, else false
+  function firewallOpen(p, proto = "tcp") {
     if (cfg.firewall === false || process.getuid?.() !== 0) return false;
     try {
-      if (/Status: active/.test(fwRun("ufw", ["status"])) ) { fwRun("ufw", ["allow", `${p}/tcp`]); return "ufw"; }
+      if (/Status: active/.test(fwRun("ufw", ["status"])) ) { fwRun("ufw", ["allow", `${p}/${proto}`]); return "ufw"; }
     } catch { /* no ufw */ }
     try {
       fwRun("firewall-cmd", ["--state"]);
-      fwRun("firewall-cmd", ["-q", "--permanent", `--add-port=${p}/tcp`]); fwRun("firewall-cmd", ["-q", "--reload"]);
+      fwRun("firewall-cmd", ["-q", "--permanent", `--add-port=${p}/${proto}`]); fwRun("firewall-cmd", ["-q", "--reload"]);
       return "firewalld";
     } catch { /* no firewalld */ }
     return false;
   }
-  function firewallClose(p, how) {
+  function firewallClose(p, how, proto = "tcp") {
     try {
-      if (how === "ufw") fwRun("ufw", ["delete", "allow", `${p}/tcp`]);
-      if (how === "firewalld") { fwRun("firewall-cmd", ["-q", "--permanent", `--remove-port=${p}/tcp`]); fwRun("firewall-cmd", ["-q", "--reload"]); }
-    } catch (e) { log(`firewall: couldn't close ${p}:`, e.message); }
+      if (how === "ufw") fwRun("ufw", ["delete", "allow", `${p}/${proto}`]);
+      if (how === "firewalld") { fwRun("firewall-cmd", ["-q", "--permanent", `--remove-port=${p}/${proto}`]); fwRun("firewall-cmd", ["-q", "--reload"]); }
+    } catch (e) { log(`firewall: couldn't close ${p}/${proto}:`, e.message); }
   }
   const portOpen = (p) => new Promise((done) => {
     const srv = httpsServer({ SNICallback: (name, cb) => { const c = ctxs.get(zoneOf(name)); c ? cb(null, c) : cb(new Error("not ours")); }, minVersion: "TLSv1.2" },
@@ -533,6 +560,26 @@ export function startAgent(cfg, { log = (...a) => console.log(new Date().toISOSt
   }
   // the ones it answered on before it restarted
   try { setPorts(JSON.parse(readFileSync(portsFile, "utf8"))).catch(() => {}); } catch { /* none yet */ }
+
+  // ---------------- raw TCP and UDP (1.9+, relay/l4.mjs): the tunnels' public ports, and the stream home
+  const l4File = cfg.l4File || join(dirname(cfg.certDir), "l4.json");
+  const sshPorts = sshdPorts(cfg);
+  const l4Own = (kind) => {
+    const r = new Map([[80, "your VPS's HTTP"], [443, "your VPS's HTTPS (the tunnels)"]]);
+    for (const p of [cfg.controlPort, cfg.upstreamPort, cfg.httpPort, cfg.tlsPort]) if (p) r.set(p, "the relay's own");
+    for (const p of sshPorts) r.set(p, "your VPS's SSH port");
+    if (kind === "tcp") for (const [p, x] of extraPorts) if (x.state === "listening") r.set(p, "a tunnel's HTTPS port (name:port)");
+    return r;
+  };
+  const l4 = new L4Edge({
+    log, bind: cfg.l4Bind || "0.0.0.0", idleMs: Number(cfg.udpIdleMs) || 60000,
+    reserved: l4Own,
+    banned: (ip) => edge.banned.has(ip),
+    firewall: { open: (p, proto) => firewallOpen(p, proto), close: (p, proto, how) => firewallClose(p, how, proto) },
+    save: (table) => { mkdirSync(dirname(l4File), { recursive: true }); writeFileSync(l4File + ".tmp", JSON.stringify(table)); renameSync(l4File + ".tmp", l4File); },
+  });
+  // the ones it had before it restarted (an update, say): up again before home even calls
+  try { const t = JSON.parse(readFileSync(l4File, "utf8")); l4.apply(t.tunnels || [], { reserved: t.reserved }).catch((e) => log("l4:", e.message)); } catch { /* none yet */ }
 
   // the certificate, as Caddy wants it (files + a site), or for the agent's own TLS
   // one site block per zone that has its certificate. TLS 1.3 only, post-quantum key
@@ -787,7 +834,8 @@ ${tls === "" ? "\t\ton_demand\n" : ""}		protocols tls1.3
       return reply(200, { version: VERSION, features: FEATURES, mode: cfg.mode, suffix, now: Date.now(), cert: certInfo(suffix),
                           zones: zones().map((z) => ({ suffix: z, cert: certInfo(z) })), manual, ask: askState, stats,
                           edge: { on: edge.on, epoch: edge.epoch, hosts: edge.hosts.size, cleared: edge.cleared.size, banned: edge.banned.size },
-                          standby: { sites: sites.size }, ports: portsView() });
+                          standby: { sites: sites.size }, ports: portsView(),
+                          l4: { home: l4.home.state, listeners: l4.listeners.size } });
     }
     const su = new URL(req.url, "http://agent");
     const sm = /^\/standby(?:\/([^/]+))?(\/file|\/commit)?$/.exec(su.pathname);
@@ -826,6 +874,16 @@ ${tls === "" ? "\t\ton_demand\n" : ""}		protocols tls1.3
         if (!Array.isArray(ports) || ports.length > 64) return reply(400, { error: "ports is a list of up to 64" });
         setPorts(ports).then((v) => reply(200, { ok: true, ports: v }), (e) => reply(500, { error: e.message }));
       });
+    }
+    // raw TCP and UDP (1.9+): the tunnels in full ({tunnels: [{key, kind, port, allow, limits}], reserved: [ports]})
+    // -> {home, listeners: {key: {kind, port, state, error, open, conns, refused, limited, offline, dropped, bytesIn, bytesOut, last}}}
+    if (req.method === "GET" && req.url === "/l4") return reply(200, l4.view());
+    if (req.method === "POST" && req.url === "/l4") {
+      return body(256 * 1024, (b) => { l4.apply(b.tunnels, { reserved: b.reserved }).then((v) => reply(200, { ok: true, ...v }), (e) => reply(400, { error: e.message })); });
+    }
+    // is a port free here for a tunnel? ({kind, port} -> {free, why?, tunnel?})
+    if (req.method === "POST" && req.url === "/l4/probe") {
+      return body(4096, ({ kind, port }) => { l4.probe(kind, port).then((r) => reply(200, r), (e) => reply(400, { error: e.message })); });
     }
     // the manual domains, in full ({suffixes}): Caddy gets their sites (and the ask), or nothing changes
     if (req.method === "POST" && req.url === "/zones/manual") {
@@ -905,8 +963,18 @@ ${tls === "" ? "\t\ton_demand\n" : ""}		protocols tls1.3
     log(`clock: was ${Math.round(before / 1000)} s off, now ${Math.round(after / 1000)} s (${how.join(", ") || "nothing worked"})`);
     return { before, after, how };
   }
+  // the stream home for raw TCP and UDP: a signed GET /l4/link, upgraded (only your Aegis can sign it)
+  control.on("upgrade", (req, socket, head) => {
+    socket.on("error", () => {});
+    const no = (status, obj) => socket.end(`HTTP/1.1 ${status}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n${JSON.stringify(obj)}`);
+    if (req.url !== "/l4/link" || req.method !== "GET" || String(req.headers.upgrade || "").toLowerCase() !== "aegis-l4") return no("404 Not Found", { error: "not found" });
+    if (!verify(key, req.headers["x-aegis-relay"], { host: "agent", ip: "-", method: req.method, url: req.url })) return no("401 Unauthorized", { error: "not signed by your Aegis", now: Date.now() });
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: aegis-l4\r\nConnection: Upgrade\r\n\r\n");
+    l4.attach(socket, head);
+  });
   control.listen(cfg.controlPort, "127.0.0.1");
-  return { front, control, stats, installCert, removeZone, zones, sites, setPorts, portsView, close: () => { front.close(); control.close(); for (const r of extraPorts.values()) { r.srv?.close(); r.srv?.closeAllConnections?.(); } } };
+  return { front, control, stats, installCert, removeZone, zones, sites, setPorts, portsView, l4,
+           close: () => { front.close(); control.close(); l4.close(); for (const r of extraPorts.values()) { r.srv?.close(); r.srv?.closeAllConnections?.(); } } };
 }
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
