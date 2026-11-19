@@ -2016,3 +2016,5 @@ body[data-bg="nature"] .card { background: linear-gradient(180deg, rgba(16,17,19
 .l4-acts { display: flex; gap: 8px; align-items: center; }
 .l4-vps { margin: 10px 0 0; }
 @media (max-width: 900px) { .l4-row { grid-template-columns: 46px minmax(0, 1fr) auto; } .l4-st, .l4-n, .l4-row > .pill { display: none; } }
+.lc { display: grid; gap: 12px; } .lc-on { align-items: flex-start; gap: 12px; } .lc-name { align-items: flex-end; gap: 10px; }
+.lc-warn { padding: 10px 12px; border-radius: 10px; } .lc-urls .kv-row .mono { overflow-wrap: anywhere; }

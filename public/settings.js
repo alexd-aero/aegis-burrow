@@ -298,6 +298,22 @@ async function vpsRunPoll() {
   if (S.vpsRun.state === "running") setTimeout(vpsRunPoll, 1500); else { load(); toast(S.vpsRun.state === "done" ? `Installed on ${S.vpsRun.host}` : "The install didn't work: see why under Your VPS"); }
 }
 
+// On your home network only: <name>.local for the dashboard and <sub>.local for each tunnel (aegis/mdns.mjs)
+function localBody() {
+  const l = S.local;
+  if (!l) return '<p class="muted small"><span class="spin"></span> Loading…</p>';
+  return `<div class="lc">
+    <label class="row lc-on"><span class="switch"><input type="checkbox" id="lcOn" ${l.on ? "checked" : ""}><i></i></span><span><b>Answer by name on my home network</b><br><span class="muted small">Phones and computers on the same Wi-Fi find this machine by name (mDNS, the way printers do). Sign-in happens on each name.</span></span></label>
+    <div class="row flexwrap lc-name"><label class="field"><span>The dashboard's name</span><div class="addr"><input class="input mono" id="lcName" value="${h(l.name)}" maxlength="32" spellcheck="false" autocapitalize="none"><span class="mono zone">.local</span></div></label>
+      <button type="button" class="btn" data-act="local-save">Save</button></div>
+    ${l.on && !l.reachable ? `<div class="note-warn small lc-warn"><b>Aegis only listens on this machine right now</b> (${h(l.listening)}), so nothing on your network can reach it yet.
+      <div class="row" style="margin-top:8px"><button type="button" class="btn sm primary" data-act="local-listen">Answer on my network</button><span class="faint">then restart Aegis: <span class="mono">aegis restart</span></span></div></div>` : ""}
+    ${l.on ? `<div class="lc-urls"><div class="kv-row"><span>Dashboard</span><a class="mono link" href="${h(l.dashboard)}" target="_blank" rel="noopener">${h(l.dashboard)}</a></div>
+      ${l.tunnels.map((t) => `<div class="kv-row"><span>${h(t.name)}</span><span class="mono">${h(t.url)}</span></div>`).join("") || '<p class="faint small">A tunnel with an address of its own (Burrow → the tunnel → its name) gets a .local name too.</p>'}
+      <p class="faint small">${l.lan.length ? `This machine is ${h(l.lan.join(", "))} on your network. ` : ""}${l.answering != null ? `Names answered ${h(l.answering)} times since Aegis started.` : ""}</p></div>` : ""}
+  </div>`;
+}
+
 function domainBody() {
   const cf = S.cf;
   if (!cf) return '<p class="muted">Loading…</p>';
@@ -705,6 +721,7 @@ const INDEX = [
   ["API playground", "developer", "try api request test endpoint call json playground explorer"],
   ["API examples (curl, Node.js, Python)", "developer", "example usage code sample curl node python javascript snippet docs"],
   ["Switch the API off", "developer", "disable api off revoke all keys"],
+  ["Home network: names like aegis.local", "local", "local lan mdns home network offline no domain name .local bonjour avahi"],
   ["Where apps live (an app under a path)", "advanced", "path mount subpath directory base url /__gate/termix /__gate/forge advanced root"],
 ];
 function searchOpen() {
@@ -895,6 +912,7 @@ function sections() {
     S_("changelog", "Changelog", "What changed lately in Aegis × Burrow, Selkies Forge and the Weft Architecture.", changelogBody()),
     S_("modules", "Modules", "What Aegis runs besides the gate.", modulesBody()),
     S_("domain", "Domain", "Where the dashboard and the tunnels live.", domainBody()),
+    S_("local", "Home network", "Your dashboard and tunnels by name on your own network (aegis.local, jellyfin.local): no domain, no internet, nothing leaves home.", localBody()),
     S_("termix", "Termix", "Optional. A terminal for this machine and your servers, behind the same login.", termixBody()),
     S_("activity", "Activity", "Every sign-in and failed one, Termix sessions and tunnel changes, with where they came from. Also on this machine: <span class=\"mono\">aegis audit</span>.", activityBody()),
     S_("account", "Login", "One login for the dashboard, Termix and every tunnel. A tunnel can also have a password of its own (Burrow → the tunnel → Password).", accountBody()),
@@ -1158,9 +1176,9 @@ async function load() {
   try {
     // everything at once: one round trip, not seven (each one is slow from a phone, through a relay)
     const soft = (path, dflt = null) => api(path).catch(() => dflt);
-    const [me, cf, termix, naming, doms, relay, doctor, tuns, audit] = await Promise.all([api("/__gate/api/me"), api("/__gate/api/cf"), api("/__gate/api/termix"),
+    const [me, cf, termix, naming, doms, relay, doctor, tuns, audit, local] = await Promise.all([api("/__gate/api/me"), api("/__gate/api/cf"), api("/__gate/api/termix"),
       soft("/__gate/api/tunnels/naming"), soft("/__gate/api/domains"), soft("/__gate/api/relay"), soft("/__gate/api/relay/doctor"),
-      soft("/__gate/api/tunnels", { tunnels: [] }), soft("/__gate/api/audit?n=300", { events: [] })]);
+      soft("/__gate/api/tunnels", { tunnels: [] }), soft("/__gate/api/audit?n=300", { events: [] }), soft("/__gate/api/local")]);
     S.me = me; S.cf = cf; S.termix = termix;
     S.naming = cf.domain ? naming : null;
     S.doms = cf.domain ? doms : null;
@@ -1168,6 +1186,7 @@ async function load() {
     if (S.relay?.configured && !S.doctorBusy) S.doctor = doctor?.last || null;
     S.tuns = S.doms ? tuns?.tunnels || [] : [];
     S.audit = audit?.events || [];
+    S.local = local || S.local;
     if (!S.upd && !S.checking) checkUpdates(false);
     refreshDev();
     if (S.vers === undefined) { S.vers = null; loadVersions(); }
@@ -1271,6 +1290,11 @@ P.on(document, "click", async (e) => {
         S.relay = { ...(S.relay || {}), setup: { ...r, created: Date.now() } }; S.nmErr = "";
       } catch (ex) { S.nmErr = ex.message; }
       render(); clearTimeout(S.poll); S.poll = setTimeout(load, 2500);
+    }
+    else if (act === "local-save" || act === "local-listen") {
+      const name = $("#lcName").value.trim().toLowerCase(), on = $("#lcOn").checked;
+      try { S.local = await api("/__gate/api/local", { method: "PUT", body: JSON.stringify({ on, name, ...(act === "local-listen" ? { listen: true } : {}) }) }); toast(S.local.restart ? "Saved: restart Aegis (aegis restart) and it answers on your network" : on ? `On: ${S.local.dashboard}` : "Off"); render(); }
+      catch (ex) { toast(ex.message); }
     }
     else if (act === "vps-run") {
       const n = namingDraft(), pw = $("#vaPw").value, key = $("#vaKey").value.trim();

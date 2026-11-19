@@ -74,6 +74,7 @@ import { CATALOG as FLEET_APPS, install as fleetInstall, swap as fleetSwap, tran
 import { Pack } from "./pack.mjs";
 import { Widgets } from "./widgets.mjs";
 import { runOnVps, remoteCommand, checkTarget } from "./vpsrun.mjs";
+import { Mdns, lanAddresses } from "./mdns.mjs";
 import { Updater } from "./updater.mjs";
 import { Uptime } from "./uptime.mjs";
 import { listIntegrations, getIntegration, publicView, forgeDesktops, forgeAction, addonView } from "./integrations.mjs";
@@ -679,6 +680,7 @@ const fleet = new Fleet({
 });
 // Home's widgets read this machine and the linked ones (aegis/widgets.mjs)
 const widgets = new Widgets({ log, fleet });
+const mdns = new Mdns({ log, names: () => localNames() });
 // linked machines' agents: the way in when SSH can't reach them directly (aegis/fleet-agent.mjs)
 const fleetAgents = new AgentHub({ fleet, log,
   sock: join(process.env.XDG_RUNTIME_DIR || tmpdir(), `aegis-fleet-${process.getuid?.() ?? 0}-${createHash("sha256").update(HOME).digest("hex").slice(0, 10)}.sock`) });
@@ -697,7 +699,7 @@ updater.onRolledBack = (b) => notify("aegis", { level: "critical", key: "rolled-
 const serveoForward = () => settings.get("serveoForward") !== false;
 const mainHost = () => settings.get("domain")?.mainHost?.toLowerCase() || null;
 // the dashboard answers here: the main domain's name, local names, the serveo link, and another domain's dashboard name
-const isDashHost = (host) => host === mainHost() || isLocalName(host) || host === serveo.host() || burrow.domains.isDashboard(host);
+const isDashHost = (host) => host === mainHost() || (isLocalName(host) && localTunnel(host) === null) || host === serveo.host() || burrow.domains.isDashboard(host);
 // Your dashboards on the web: the main one and one per other domain that has a
 // dashboard name. Signed in on any of them, the switcher in the top bar opens
 // the others signed in too (a ticket hop, like a login tunnel's).
@@ -722,8 +724,21 @@ const publicPortOf = (req) => { const m = /:(\d{1,5})$/.exec(String(req.headers.
 const hostWithPort = (req) => (publicPortOf(req) ? `${hostOf(req)}:${publicPortOf(req)}` : hostOf(req));
 // Which tunnel a request is for: its name, then that port. A port some other address
 // has and this one doesn't is nothing here (-1: no tunnel), not the address's own site.
+// ---------- on your home network only: <name>.local for the dashboard, <sub>.local for each tunnel ----------
+// No domain, no Cloudflare, no VPS: phones and computers on the same network find this machine by
+// those names (aegis/mdns.mjs answers for them), and the gate sends each to its tunnel.
+const localConf = () => ({ on: false, name: "aegis", ...(settings.get("local") || {}) });
+function localTunnel(host) {
+  const c = localConf();
+  if (!c.on || !host || !host.endsWith(".local")) return null;
+  const label = host.slice(0, -".local".length);
+  if (!label || label === c.name || label.includes(".")) return null;
+  for (const t of tunnels.tunnels.values()) if (t.sub === label && t.enabled !== false) return t.port;
+  return null;
+}
+const localNames = () => { const c = localConf(); return c.on ? [`${c.name}.local`, ...[...tunnels.tunnels.values()].filter((t) => t.sub && t.enabled !== false).map((t) => `${t.sub}.local`)] : []; };
 function tunnelFor(req, host) {
-  const base = burrow.matchHost(host);
+  const base = burrow.matchHost(host) ?? localTunnel(host);
   if (base === null) return null;
   const pub = publicPortOf(req);
   if (!pub) return base;
@@ -1708,6 +1723,15 @@ function cleanHome(h) {
     widgets: cleanWidgets(h.widgets),
   };
 }
+// what Settings shows about local names: the names, where they point, whether this machine answers on the network
+function localView() {
+  const c = localConf(), lan = lanAddresses().v4, open = !["127.0.0.1", "localhost", "::1"].includes(LISTEN.host);
+  const port = LISTEN.port === 80 ? "" : `:${LISTEN.port}`;
+  return { ...c, port: LISTEN.port, listening: LISTEN.host, reachable: open, lan,
+           dashboard: `http://${c.name}.local${port}`, tunnels: [...tunnels.tunnels.values()].filter((t) => t.sub && t.enabled !== false).map((t) => ({ port: t.port, name: t.name || t.sub, url: `http://${t.sub}.local${port}` })),
+           answering: mdns.sock ? mdns.answered : null };
+}
+
 // Home's widgets: which show, in what order, and the place for the weather
 const WIDGET_IDS = ["weather", "machine", "storage", "network", "machines", "uptime"];
 function cleanWidgets(w) {
@@ -2031,6 +2055,20 @@ async function handleApi(req, res, path, url) {
     if (path === "/__gate/api/termix/install" && req.method === "POST") return sendJson(res, 200, termix.install());
     if (path === "/__gate/api/termix/remove" && req.method === "POST") return sendJson(res, 200, await termix.remove());
 
+    // on your home network only (local names)
+    if (path === "/__gate/api/local" && req.method === "GET") return sendJson(res, 200, localView());
+    if (path === "/__gate/api/local" && req.method === "PUT") {
+      const b = await readJsonBody(req), c = localConf();
+      const name = b.name !== undefined ? String(b.name).trim().toLowerCase() : c.name;
+      if (!/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(name)) return sendJson(res, 400, { error: "The name: letters, digits and dashes, like aegis." });
+      const on = b.on !== undefined ? !!b.on : c.on;
+      settings.set({ local: { on, name } });
+      let restart = false;
+      if (on && b.listen === true && (LISTEN.host === "127.0.0.1" || LISTEN.host === "localhost")) { settings.set({ listen: { ...(settings.get("listen") || {}), host: "0.0.0.0", port: LISTEN.port } }); restart = true; }
+      if (on) mdns.start(); else mdns.stop();
+      audit(on ? "local names on" : "local names off", req, { name });
+      return sendJson(res, 200, { ...localView(), restart });
+    }
     // Home's widgets: this machine, its disks and network, linked machines, the weather
     if (path === "/__gate/api/widgets" && req.method === "GET") return sendJson(res, 200, widgets.snapshot());
     if (path === "/__gate/api/widgets/weather" && req.method === "GET") {
@@ -2543,7 +2581,8 @@ async function tunnelRequest(port, req, res, path, url, host) {
     if (!wantsHtml) return sendJson(res, 401, { error: t.access === "password" ? "password required" : "login required" }, why);
     const next = encodeURIComponent(safeNext(req.url, "/"));
     if (t.access === "password") return send(res, 302, "", { Location: "/__gate/unlock?next=" + next, ...why });
-    return send(res, 302, "", { Location: mainHost() ? ssoUrl(hostWithPort(req), req.url) : "/__gate/login?next=" + next, ...why });
+    // a .local name signs in right there: the main domain's sign-in can't hand a session to a name only this network knows
+    return send(res, 302, "", { Location: mainHost() && !hostOf(req).endsWith(".local") ? ssoUrl(hostWithPort(req), req.url) : "/__gate/login?next=" + next, ...why });
   }
   tunnels.proxy(port, req, res, { stripCookie: stripGateCookie });
 }
@@ -3238,6 +3277,7 @@ const uptime = new Uptime({
   bell: { notify: (n) => notify("uptime", n), resolve: (key) => noticeResolve("uptime", key) },
 });
 if (process.env.AEGIS_UPTIME !== "0") uptime.start();
+if (localConf().on && process.env.AEGIS_MDNS !== "0") mdns.start();
 
 // "Do it for me": the relay's install, run on the VPS over SSH with a password or key typed once
 const vpsRuns = new Map();          // id -> {id, host, state, lines, started, result}
@@ -3550,7 +3590,7 @@ burrow.listenControl(join(DATA, "control.sock"), async (method, path, readJson) 
   if (xc) return extRoute(xc[1], xc[2] || "/", method, new URLSearchParams(), readJson, "control");
   return null;
 });
-for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { relayLink.stop(); burrow.stop(); serveo.stop(); devices.stop(); apiKeys.stop(); uptime.stop(); process.exit(0); });
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { relayLink.stop(); burrow.stop(); serveo.stop(); devices.stop(); apiKeys.stop(); uptime.stop(); mdns.stop(); process.exit(0); });
 
 const LOCAL_URL = `${TLS ? "https" : "http"}://${LISTEN.host === "0.0.0.0" || LISTEN.host === "::" ? "127.0.0.1" : LISTEN.host}:${LISTEN.port}`;
 // data/runtime.json: where it answers right now (bin/aegis prints these)
