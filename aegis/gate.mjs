@@ -247,8 +247,8 @@ const SESSION_KEY = loadKey();
 const PUBLIC = join(APP, "public");
 const FILES = {};
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-for (const f of ["login.html", "setup.html", "unlock.html", "home.html", "tunnels.html", "settings.html", "welcome.html",
-                 "login.js", "common.js", "home.js", "tunnels.js", "settings.js", "welcome.js", "distros.js", "fleet.js", "themes.js", "devkeys.js", "sso.js", "widgets.js", "ui.css", "login.css",
+for (const f of ["login.html", "setup.html", "unlock.html", "home.html", "tunnels.html", "settings.html", "welcome.html", "apps.html",
+                 "login.js", "apps.js", "common.js", "home.js", "tunnels.js", "settings.js", "welcome.js", "distros.js", "fleet.js", "themes.js", "devkeys.js", "sso.js", "widgets.js", "ui.css", "login.css",
                  "core/host.js", "core/host.css", "core/pages.js", "core/ext.js", "bg/nature.svg",
                  "logos/aegis.svg", "logos/aegis-burrow.svg", "logos/burrow.svg", "logos/termix.svg", "logos/forge.svg", "logos/weft.svg", "logos/burrow-pages.svg", "logos/bulwark.svg"]) {
   FILES[f] = readFileSync(join(PUBLIC, f));
@@ -267,7 +267,7 @@ const TYPES = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; char
 // ---------- themes (aegis/themes.mjs) and your own backgrounds (aegis/backdrops.mjs) ----------
 const themes = new Themes({ dir: join(DATA, "themes"), version: VERSION, log: (...a) => log(...a), parseSource, fetchSource });
 const backdrops = new Backdrops(join(DATA, "backdrops"));
-const DASH_PAGES = new Set(["home.html", "tunnels.html", "settings.html", "welcome.html"]);
+const DASH_PAGES = new Set(["home.html", "tunnels.html", "settings.html", "welcome.html", "apps.html"]);
 // "Use the default look" for this browser (a theme that broke the dashboard can't keep you out)
 const themeOff = (req) => parseCookies(req.headers.cookie)["aegis-theme"] === "off";
 // What a theme's text files need before they are served: the same ?v= on every
@@ -1472,6 +1472,7 @@ async function handleGate(req, res, path, url, host, isMain) {
     return send(res, 302, "", { Location: "/" + qs, "Set-Cookie": `${goName(req)}=termix; ${cookieAttrs(req, 30).replace("SameSite=Lax", "SameSite=Strict")}` });
   }
   if (path === "/__gate/tunnels") return page(res, "tunnels.html");
+  if (path === "/__gate/apps") return page(res, "apps.html");
   // ---- themes: the active theme's extra files, package files (previews), previews of a staged one, the way out
   if (path === "/__gate/theme-off" || path === "/__gate/theme-on") {
     audit(path.endsWith("off") ? "theme: default look (this browser)" : "theme: back on (this browser)", req, {});

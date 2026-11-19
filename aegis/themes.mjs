@@ -37,7 +37,7 @@ import { isArchive, unpack, ArchiveError } from "../burrow/archive.mjs";
 export const API = 2;                        // the newest theme API this host speaks (manifest "api"; 1 still works)
 // API 2 adds extensions: ext/<page>.js modules that draw some of a page's views
 // (public/core/ext.js) instead of replacing its whole script.
-export const EXT_PAGES = ["common", "home", "tunnels", "settings"];
+export const EXT_PAGES = ["common", "home", "tunnels", "settings", "apps"];
 export const MANIFEST = ".theme";
 export const STABILITY = ".stability";
 export const WEFT_REPO = "alexd-aero/weft";  // Discover: its forks with a .theme, and its examples/themes
