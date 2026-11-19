@@ -3265,6 +3265,13 @@ burrow.listenControl(join(DATA, "control.sock"), async (method, path, readJson) 
     return ok({ ok: true, user: username });
   }
   // developer API keys (aegis keys …): the same as Settings → Developer
+  // the uptime monitors and the app store, for `aegis uptime` and `aegis apps`
+  if (path === "/uptime" || path.startsWith("/uptime/")) { const r = await uptime.route(method, path.split("?")[0], readJson); if (r) return r; }
+  if (path === "/appstore" || path.startsWith("/appstore/") || path.startsWith("/appstore?")) {
+    const u = new URL(path, "http://x");
+    return await appstoreRoute(appstore, { method, path: u.pathname.slice("/appstore".length) || "/", query: u.searchParams, readJson,
+                                           audit: (event, extra) => audit(event, null, { from: "command line", ...(extra || {}) }) });
+  }
   if (path === "/keys" || path.startsWith("/keys/")) {
     try {
       if (path === "/keys" && method === "GET") return ok({ ...apiKeys.view(), apps: devAppsList() });

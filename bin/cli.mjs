@@ -451,6 +451,93 @@ async function keys(op = "list", ...rest) {
 
 // aegis sso: the sign-in providers (Settings → Sign-in), and the way back to the
 // password when the sign-in page is SSO only: `password on`, or a one-time `link`.
+// `aegis apps`: the App Store from the terminal (aegis/appstore.mjs)
+async function appsCmd(op = "list", ...rest) {
+  const flags = {}, pos = [];
+  for (let i = 0; i < rest.length; i++) { const a = rest[i]; if (/^--(sub|media|port)$/.test(a)) flags[a.slice(2)] = rest[++i] ?? ""; else if (/^--(lan|public|no-publish|keep-data|json)$/.test(a)) flags[a.slice(2)] = true; else pos.push(a); }
+  const follow = async (job, label) => {
+    let since = 0;
+    out(`  ${violet("…")} ${label}`);
+    for (;;) {
+      const j = await call("GET", `/appstore/jobs/${job.id}?since=${since}`, null, 15000);
+      for (const l of j.lines || []) out(dim(`    ${l.line ?? l}`));
+      since = j.next ?? since;
+      if (j.state !== "running") {
+        if (j.state === "done") { out(green(`  ✓ ${label}: done`)); if (j.result?.address || j.result?.local) out(`    ${bold(j.result.address || j.result.local)}`); return 0; }
+        out(red(`  ✗ ${label}: ${j.error || j.state}`)); return 1;
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  };
+  try {
+    const st = await call("GET", "/appstore", null, 20000);
+    if (flags.json && (op === "list" || op === "store")) { out(JSON.stringify(op === "store" ? st.apps : st.installed)); return 0; }
+    if (op === "list" || op === "ls") {
+      if (!st.docker?.ok) out(yellow(`  ! Docker isn't ready: ${st.docker?.why || ""}`) + (st.docker?.fix ? dim(`\n    ${st.docker.fix}`) : ""));
+      if (!st.installed.length) out(dim(`  nothing from the App Store yet: aegis apps store   (${st.apps.length} apps)`));
+      for (const x of st.installed) {
+        const s2 = x.status?.state || "?";
+        out(`  ${s2 === "running" ? ON() : s2 === "stopped" || s2 === "exited" ? OFF() : WARN()}  ${bold(x.name || x.id)}  ${dim(x.id)}  ${s2}  ${x.address || x.local || ""}`);
+      }
+      return 0;
+    }
+    if (op === "store" || op === "catalog") {
+      const cat = pos[0] ? String(pos[0]).toLowerCase() : "";
+      for (const c of st.categories) {
+        const list = st.apps.filter((a) => a.category === c && (!cat || c.toLowerCase().startsWith(cat)));
+        if (!list.length) continue;
+        out(`  ${bold(c)}`);
+        for (const a of list) out(`    ${a.installed ? green("✓") : " "} ${a.id.padEnd(18)} ${a.tagline || ""}${a.supported === false ? yellow(`  (no ${st.arch} build)`) : ""}`);
+      }
+      out(dim("  install one: aegis apps install ID [--sub NAME] [--media PATH] [--lan] [--no-publish]"));
+      return 0;
+    }
+    const id = pos[0];
+    if (!id) { out(red("  ✗ which app? (aegis apps store)")); return 2; }
+    const a = st.apps.find((x) => x.id === id) || st.installed.find((x) => x.id === id);
+    if (!a) { out(red(`  ✗ no app "${id}" (aegis apps store)`)); return 2; }
+    if (op === "install") {
+      const options = {}; if (flags.sub) options.sub = flags.sub; if (flags.media) options.MEDIA_DIR = flags.media; if (flags.port) options.port = Number(flags.port);
+      if (flags.lan) options.lan = true; if (flags["no-publish"]) options.publish = false;
+      const r = await call("POST", `/appstore/${id}/install`, JSON.stringify({ options }), 30000);
+      return follow(r.job, `installing ${a.name}`);
+    }
+    if (["start", "stop", "restart", "update"].includes(op)) { const r = await call("POST", `/appstore/${id}/${op}`, "{}", 30000); return follow(r.job, `${op} ${a.name}`); }
+    if (op === "remove" || op === "uninstall") { const r = await call("POST", `/appstore/${id}/uninstall`, JSON.stringify({ keepData: !!flags["keep-data"] }), 30000); return follow(r.job, `removing ${a.name}${flags["keep-data"] ? " (its files stay)" : ""}`); }
+    if (op === "logs") { const r = await call("GET", `/appstore/${id}/logs?lines=200`, null, 30000); out(Array.isArray(r.logs) ? r.logs.join("\n") : String(r.logs || "")); return 0; }
+    out(red(`  ✗ aegis apps [list | store [CATEGORY] | install ID | start|stop|restart|update|remove|logs ID]`)); return 2;
+  } catch (e) { out(red(`  ✗ ${e.message}`)); return e.code === "DOWN" ? 3 : 1; }
+}
+
+// `aegis uptime`: what Burrow is watching (aegis/uptime.mjs)
+async function uptimeCmd(op = "list", ...rest) {
+  const pct = (x) => (x == null ? "  –  " : `${x >= 99.995 ? "100" : x.toFixed(2)}%`);
+  try {
+    if (op === "list" || op === "ls") {
+      const v = await call("GET", "/uptime", null, 15000);
+      if (rest.includes("--json")) { out(JSON.stringify(v.monitors)); return 0; }
+      const s2 = v.summary;
+      out(`  ${s2.down ? red(`${s2.down} down`) : green("all up")}  ${dim(`${s2.up} up · ${s2.degraded} slow · ${s2.paused} paused · ${s2.total} watched`)}`);
+      for (const m of v.monitors) {
+        const dot = !m.enabled ? OFF() : m.state === "up" ? ON() : m.state === "down" ? red("●") : WARN();
+        out(`  ${dot}  ${bold(m.name)}  ${dim(m.id)}  ${m.state}${m.cause && m.state === "down" ? red(` · ${m.cause}`) : ""}  ${dim(`${m.ms ?? "–"} ms · ${pct(m.uptime?.["24h"])} today`)}`);
+      }
+      return 0;
+    }
+    if (op === "add") {
+      const target = rest[0]; if (!target) { out(red("  ✗ aegis uptime add https://site | host:port [--name NAME]")); return 2; }
+      const i = rest.indexOf("--name");
+      const r = await call("POST", "/uptime", JSON.stringify({ target, ...(i > 0 ? { name: rest[i + 1] } : {}) }), 15000);
+      out(green(`  ✓ watching ${r.monitor.name}  ${dim(r.monitor.id)}`)); return 0;
+    }
+    const id = rest[0];
+    if (op === "check" && id) { const r = await call("POST", `/uptime/${id}/check`, "{}", 70000); out(`  ${r.monitor.name}: ${r.monitor.state}${r.monitor.ms != null ? ` · ${r.monitor.ms} ms` : ""}`); return 0; }
+    if ((op === "remove" || op === "rm") && id) { await call("DELETE", `/uptime/${id}`, null, 15000); out(green("  ✓ removed")); return 0; }
+    if ((op === "pause" || op === "resume") && id) { await call("PATCH", `/uptime/${id}`, JSON.stringify({ enabled: op === "resume" }), 15000); out(green(`  ✓ ${op}d`)); return 0; }
+    out(red("  ✗ aegis uptime [list | add URL|HOST:PORT [--name N] | check|pause|resume|remove ID]")); return 2;
+  } catch (e) { out(red(`  ✗ ${e.message}`)); return e.code === "DOWN" ? 3 : 1; }
+}
+
 async function sso(op = "list", ...rest) {
   try {
     if (op === "list" || op === "ls" || op === "status") {
@@ -504,6 +591,8 @@ const run = {
   domains: () => domains(...args),
   keys: () => keys(...args),
   sso: () => sso(...args),
+  apps: () => appsCmd(...args),
+  uptime: () => uptimeCmd(...args),
 }[cmd];
 if (!run) { process.stderr.write("cli.mjs: unknown command\n"); process.exit(2); }
 Promise.resolve(run()).then((code) => { if (code != null) process.exit(code); },
