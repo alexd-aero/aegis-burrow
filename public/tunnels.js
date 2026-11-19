@@ -18,8 +18,17 @@ const ago = (t) => { if (!t) return "never"; const s = Math.max(0, (Date.now() -
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const flag = (cc) => /^[A-Z]{2}$/.test(cc || "") && cc !== "XX" && cc !== "T1" ? String.fromCodePoint(...[...cc].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "";
 const displayName = (t) => t.name || t.title || (t.site ? t.site.url.replace(/^https:\/\//, "") : keyName(t));
-// a port's own tunnel is tunnel-PORT; a second tunnel on that port (a mirror) has a hidden key above 65535, so its address names it
-const keyName = (t) => (t.port > 65535 && !t.kind && t.sub ? t.sub : `tunnel-${t.port}`);
+// What a tunnel is called when it has no name. A port's own tunnel is tunnel-PORT, like its address
+// (tunnel-PORT-label.example.com); on a wildcard (NAME.tunnel.example.com) the address starts with its
+// subdomain or the port, so that names it. A second tunnel on a port (a mirror) has a hidden key above
+// 65535, never shown: its subdomain names it. Port tunnels come as kind "port" (older gates: no kind).
+const wildNaming = () => /^NAME\./.test(S.pattern || "");
+const keyName = (t) => {
+  const port = !t.kind || t.kind === "port";
+  if (port && t.port > 65535 && t.sub) return t.sub;
+  if (port && wildNaming()) return t.sub || String(t.port);
+  return `tunnel-${t.port}`;
+};
 
 const ICON = {
   download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
@@ -1286,10 +1295,12 @@ const domainPick = (cur) => (S.domains || []).length > 1
   : `<span class="mono zone">.${h(zoneName() || "your-domain")}</span>`;
 // "tunnel-PORT-aegis.example.com" -> "example.com" and "tunnel-3000-aegis"
 const zoneName = () => S.mode === "domain" && S.pattern ? S.pattern.split(".").slice(1).join(".") : "";
-const defaultLabel = (port) => (S.pattern.split(".")[0] || "tunnel-PORT").replace("PORT", port || "PORT");
+// the label an address gets when the subdomain is left empty: tunnel-PORT-label, or on a wildcard the port itself
+const defaultLabel = (port) => wildNaming() ? String(port || "PORT") : (S.pattern.split(".")[0] || "tunnel-PORT").replace("PORT", port || "PORT");
 function previewText(port, sub) {
   if (S.mode !== "domain") return `a random <b>https://….trycloudflare.com</b> address${sub ? `, then <b>https://${h(sub)}.your-domain</b> once a domain is linked` : ""}`;
   if (sub) return `https://<b>${h(sub)}</b>.${h(zoneName())}`;
+  if (wildNaming()) return `https://<b>${h(port)}</b>.${h(zoneName())}`;
   const rest = S.pattern.replace(/^tunnel-PORT/, "");
   return `https://<b>tunnel-${h(port)}</b>${h(rest)}`;
 }
