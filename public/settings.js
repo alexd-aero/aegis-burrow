@@ -306,6 +306,7 @@ function localBody() {
     <label class="row lc-on"><span class="switch"><input type="checkbox" id="lcOn" ${l.on ? "checked" : ""}><i></i></span><span><b>Answer by name on my home network</b><br><span class="muted small">Phones and computers on the same Wi-Fi find this machine by name (mDNS, the way printers do). Sign-in happens on each name.</span></span></label>
     <div class="row flexwrap lc-name"><label class="field"><span>The dashboard's name</span><div class="addr"><input class="input mono" id="lcName" value="${h(l.name)}" maxlength="32" spellcheck="false" autocapitalize="none"><span class="mono zone">.local</span></div></label>
       <button type="button" class="btn" data-act="local-save">Save</button></div>
+    ${l.conflict ? `<p class="note-warn small">Another device on your network (${h(l.conflict)}) already answers to <span class="mono">${h(l.name)}.local</span>: pick another name, or phones will find one or the other.</p>` : ""}
     ${l.on && !l.reachable ? `<div class="note-warn small lc-warn"><b>Aegis only listens on this machine right now</b> (${h(l.listening)}), so nothing on your network can reach it yet.
       <div class="row" style="margin-top:8px"><button type="button" class="btn sm primary" data-act="local-listen">Answer on my network</button><span class="faint">then restart Aegis: <span class="mono">aegis restart</span></span></div></div>` : ""}
     ${l.on ? `<div class="lc-urls"><div class="kv-row"><span>Dashboard</span><a class="mono link" href="${h(l.dashboard)}" target="_blank" rel="noopener">${h(l.dashboard)}</a></div>

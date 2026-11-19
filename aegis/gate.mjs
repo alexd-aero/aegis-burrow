@@ -1723,6 +1723,15 @@ function cleanHome(h) {
     widgets: cleanWidgets(h.widgets),
   };
 }
+// another device on the network that already answers to <name>.local (two answers confuse every phone): its address, or null
+async function localConflict(name) {
+  const mine = new Set([...lanAddresses().v4, ...lanAddresses().v6]);
+  try {
+    const got = await Promise.race([dnsLookup(`${name}.local`, { all: true }), new Promise((r) => setTimeout(() => r([]), 2500))]);
+    const other = (got || []).map((x) => x.address).find((a) => !mine.has(a) && !/^127\./.test(a));
+    return other || null;
+  } catch { return null; }
+}
 // what Settings shows about local names: the names, where they point, whether this machine answers on the network
 function localView() {
   const c = localConf(), lan = lanAddresses().v4, open = !["127.0.0.1", "localhost", "::1"].includes(LISTEN.host);
@@ -2056,7 +2065,7 @@ async function handleApi(req, res, path, url) {
     if (path === "/__gate/api/termix/remove" && req.method === "POST") return sendJson(res, 200, await termix.remove());
 
     // on your home network only (local names)
-    if (path === "/__gate/api/local" && req.method === "GET") return sendJson(res, 200, localView());
+    if (path === "/__gate/api/local" && req.method === "GET") return sendJson(res, 200, { ...localView(), conflict: await localConflict(localConf().name) });
     if (path === "/__gate/api/local" && req.method === "PUT") {
       const b = await readJsonBody(req), c = localConf();
       const name = b.name !== undefined ? String(b.name).trim().toLowerCase() : c.name;
@@ -2067,7 +2076,7 @@ async function handleApi(req, res, path, url) {
       if (on && b.listen === true && (LISTEN.host === "127.0.0.1" || LISTEN.host === "localhost")) { settings.set({ listen: { ...(settings.get("listen") || {}), host: "0.0.0.0", port: LISTEN.port } }); restart = true; }
       if (on) mdns.start(); else mdns.stop();
       audit(on ? "local names on" : "local names off", req, { name });
-      return sendJson(res, 200, { ...localView(), restart });
+      return sendJson(res, 200, { ...localView(), restart, conflict: await localConflict(name) });
     }
     // Home's widgets: this machine, its disks and network, linked machines, the weather
     if (path === "/__gate/api/widgets" && req.method === "GET") return sendJson(res, 200, widgets.snapshot());
