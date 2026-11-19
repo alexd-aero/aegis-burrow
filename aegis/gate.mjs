@@ -72,6 +72,7 @@ import { CATALOG as FLEET_APPS, install as fleetInstall, swap as fleetSwap, tran
          standbyOn, standbyOff, standbyRefresh, takeover, takeoverNotice } from "./fleet-ops.mjs";
 import { Pack } from "./pack.mjs";
 import { Widgets } from "./widgets.mjs";
+import { runOnVps, remoteCommand, checkTarget } from "./vpsrun.mjs";
 import { Updater } from "./updater.mjs";
 import { Uptime } from "./uptime.mjs";
 import { listIntegrations, getIntegration, publicView, forgeDesktops, forgeAction, addonView } from "./integrations.mjs";
@@ -3171,9 +3172,37 @@ const uptime = new Uptime({
 });
 if (process.env.AEGIS_UPTIME !== "0") uptime.start();
 
+// "Do it for me": the relay's install, run on the VPS over SSH with a password or key typed once
+const vpsRuns = new Map();          // id -> {id, host, state, lines, started, result}
+async function relayRun(b) {
+  if ([...vpsRuns.values()].some((r) => r.state === "running")) throw new Error("One is running already.");
+  const target = checkTarget({ host: b.host || tunnels.naming.relay, port: b.port, user: b.user || "root" });
+  const prefix = b.prefix !== undefined ? cleanNaming({ mode: "wildcard", prefix: b.prefix, certs: "self" }).prefix : tunnels.wildcard ? tunnels.naming.prefix : "tunnel";
+  const setup = relayLink.setup({ host: target.host, suffix: "." + (prefix ? `${prefix}.${tunnels.parent}` : tunnels.parent) });
+  const url = `https://${mainHost()}/__gate/relay/agent.sh?t=${setup.token}`;
+  const job = runOnVps({ ...target, password: String(b.password || ""), key: String(b.key || ""), command: remoteCommand(url, target.user) });
+  const id = randomBytes(6).toString("hex"), run = { id, host: target.host, user: target.user, state: "running", lines: job.lines, started: Date.now(), result: null };
+  vpsRuns.set(id, run);
+  for (const [k, r] of vpsRuns) if (r.state !== "running" && Date.now() - r.started > 3600e3) vpsRuns.delete(k);
+  audit("vps: install run over ssh", null, { host: target.host, user: target.user });
+  job.done.then((r) => { run.state = r.ok ? "done" : "failed"; run.result = r; log(`relay: the install on ${target.host} ${r.ok ? "finished" : `failed (${r.code})`}`); if (r.ok) setTimeout(() => superviseRelay(), 3000); });
+  return { id, setup: { ...setup, command: undefined } };
+}
+
 async function relayRoute(method, path, readJson) {
   const ok = (json) => ({ status: 200, json });
   try {
+    if (path === "/relay/run" && method === "POST") {
+      if (!tunnels.domain) return { status: 409, json: { error: "Link a domain first: the relay carries its tunnel names." } };
+      return ok(await relayRun(await readJson()));
+    }
+    const rr = /^\/relay\/run\/([0-9a-f]{12})$/.exec(path.split("?")[0]);
+    if (rr && method === "GET") {
+      const run = vpsRuns.get(rr[1]);
+      if (!run) return { status: 404, json: { error: "No such run." } };
+      const since = Number(new URL(path, "http://x").searchParams.get("since")) || 0;
+      return ok({ id: run.id, host: run.host, state: run.state, lines: run.lines.filter((l) => l.t > since), result: run.result, link: relayLink.view() });
+    }
     if (path === "/relay" && method === "GET") return ok({ ...relayLink.view(), wanted: relayWanted(), naming: { mode: tunnels.naming.mode, certs: tunnels.naming.certs, relay: tunnels.naming.relay, route: tunnels.naming.route } });
     if (path === "/relay/setup" && method === "POST") {
       if (!tunnels.domain) return { status: 409, json: { error: "Link a domain first: the relay carries its tunnel names." } };

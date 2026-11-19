@@ -97,7 +97,8 @@ function vpsPanel(n) {
   const err = linked && st !== "up" && !S.vpsChecking ? (chk && !chk.ok ? chk.error : st === "down" ? r.link.error : null) : null;
   const step1 = `<label class="field" style="margin-top:12px"><span>Your VPS <span class="faint">(its public IPv4 address)</span></span>
       <div class="row vps-row"><input class="input mono" id="nmRelay" value="${h(host)}" maxlength="45" spellcheck="false" autocapitalize="none" placeholder="203.0.113.7">
-      ${linked && !setup ? "" : `<button type="button" class="btn${setup ? "" : " primary"}" data-act="relay-setup" ${IPV4.test(host) ? "" : "disabled"}>${setup ? "New command" : "Get the install command"}</button>`}</div></label>`;
+      ${linked && !setup ? "" : `<button type="button" class="btn${setup ? "" : " primary"}" data-act="relay-setup" ${IPV4.test(host) ? "" : "disabled"}>${setup ? "New command" : "Get the install command"}</button>`}</div></label>
+    ${linked ? "" : vpsAuto(host)}`;
   const cmd = setup ? `<div class="vps-cmd">
       <p class="small"><b>Paste this in your VPS's terminal</b> (as root, or a user with sudo):</p>
       <div class="row vps-row"><input class="input mono" readonly value="${h(setup.command)}" id="vpsCmd"><button type="button" class="btn" data-act="relay-copy">Copy</button></div>
@@ -273,6 +274,28 @@ function namingForm(d) {
       <div class="err-msg" id="nmErr">${h(S.nmErr || "")}</div>
       ${changed ? `<div class="row end" style="gap:8px;align-items:center">${blocked && n.mode === "wildcard" ? `<span class="faint small">${h(blocked)}</span>` : ""}<button type="button" class="btn ghost" data-act="naming-cancel">Cancel</button><button type="button" class="btn primary" data-act="naming-save" ${blocked && n.mode === "wildcard" ? "disabled" : ""}>${saveLabel}</button></div>` : ""}
     </div>`;
+}
+
+// "Do it for me": Aegis signs in to the VPS over SSH (a password or a key, used once, never kept) and runs
+// the install there itself; what it prints shows here as it goes (aegis/vpsrun.mjs)
+function vpsAuto(host) {
+  const r = S.vpsRun;
+  if (r && r.state === "running") return `<div class="vps-auto card"><b>Installing on ${h(r.host)}…</b><pre class="mono vps-log">${h((r.lines || []).map((l) => l.line).slice(-14).join("\n"))}</pre></div>`;
+  return `<details class="vps-auto"${S.vpsAutoOpen ? " open" : ""}><summary><b>Or let Aegis do it</b> <span class="faint">with the VPS's root password or a key: nothing to paste, nothing kept</span></summary>
+    ${r && r.state !== "running" ? `<p class="${r.state === "done" ? "note-ok" : "note-err"} small">${r.state === "done" ? `Installed on ${h(r.host)}. It registers back in a moment.` : `It didn't work on ${h(r.host)}:`}</p>${r.state === "done" ? "" : `<pre class="mono vps-log">${h((r.lines || []).map((l) => l.line).slice(-10).join("\n"))}</pre>`}` : ""}
+    <div class="row flexwrap" style="gap:10px;margin-top:8px">
+      <label class="field"><span>User</span><input class="input mono" id="vaUser" value="root" maxlength="32" spellcheck="false" autocapitalize="none" style="width:130px"></label>
+      <label class="field"><span>SSH port</span><input class="input mono" id="vaPort" value="22" maxlength="5" inputmode="numeric" style="width:90px"></label>
+      <label class="field grow"><span>Password</span><input class="input" id="vaPw" type="password" autocomplete="off"></label></div>
+    <label class="field"><span>Or a private key <span class="faint">(instead of the password)</span></span><textarea class="input mono" id="vaKey" rows="3" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+    <div class="row end"><button type="button" class="btn primary" data-act="vps-run">Install it on the VPS</button></div>
+  </details>`;
+}
+async function vpsRunPoll() {
+  const r = S.vpsRun; if (!r || r.state !== "running") return;
+  try { const v = await api(`/__gate/api/relay/run/${r.id}`); S.vpsRun = { ...r, ...v }; } catch { /* next time */ }
+  render();
+  if (S.vpsRun.state === "running") setTimeout(vpsRunPoll, 1500); else { load(); toast(S.vpsRun.state === "done" ? `Installed on ${S.vpsRun.host}` : "The install didn't work: see why under Your VPS"); }
 }
 
 function domainBody() {
@@ -849,7 +872,7 @@ function render() {
   if (S.busy) return;
   const me = S.me || {};
   const focusId = document.activeElement?.id;
-  if (focusId && (["label", "odLabel", "odRename", "odZone", "odToken", "nmPrefix", "nmRelay", "pwUser", "pwCur", "pwNew", "pwNew2", "siTitle", "siSub", "siDays", "siTries", "siMins", "frPaste", "frToken", "odSubName", "thSrc"].includes(focusId) || focusId.startsWith("mnt-") || focusId.startsWith("dv"))) return;   // never repaint under typing
+  if (focusId && (["label", "odLabel", "odRename", "odZone", "odToken", "nmPrefix", "nmRelay", "pwUser", "pwCur", "pwNew", "pwNew2", "siTitle", "siSub", "siDays", "siTries", "siMins", "frPaste", "frToken", "odSubName", "thSrc", "vaUser", "vaPort", "vaPw", "vaKey"].includes(focusId) || focusId.startsWith("mnt-") || focusId.startsWith("dv"))) return;   // never repaint under typing
   if (document.querySelector(".srch")) return;   // nor under the search box
   if (document.activeElement?.closest?.(".sso-sec") && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;   // nor under a sign-in provider's form
   if (hooks.beforeRender && hooks.beforeRender() === false) return;
@@ -1248,6 +1271,16 @@ P.on(document, "click", async (e) => {
         S.relay = { ...(S.relay || {}), setup: { ...r, created: Date.now() } }; S.nmErr = "";
       } catch (ex) { S.nmErr = ex.message; }
       render(); clearTimeout(S.poll); S.poll = setTimeout(load, 2500);
+    }
+    else if (act === "vps-run") {
+      const n = namingDraft(), pw = $("#vaPw").value, key = $("#vaKey").value.trim();
+      if (!IPV4.test(n.relay || "")) { toast("Type your VPS's public IPv4 address above first, like 203.0.113.7"); return; }
+      if (!pw && !key) { toast("Type the VPS's password, or paste a key"); return; }
+      el.disabled = true; S.vpsAutoOpen = true;
+      try {
+        const r = await api("/__gate/api/relay/run", { method: "POST", body: JSON.stringify({ host: n.relay, prefix: n.prefix, user: $("#vaUser").value.trim() || "root", port: Number($("#vaPort").value) || 22, password: pw, key }) });
+        S.vpsRun = { id: r.id, host: n.relay, state: "running", lines: [] }; render(); vpsRunPoll();
+      } catch (ex) { toast(ex.message); el.disabled = false; }
     }
     else if (act === "relay-copy") {
       const v = S.relay?.setup?.command || "";
