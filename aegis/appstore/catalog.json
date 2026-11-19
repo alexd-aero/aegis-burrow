@@ -1,0 +1,2186 @@
+{
+  "catalog": 1,
+  "about": "The Aegis app store's built-in catalog (aegis/appstore.mjs). compose is a Docker Compose template, one line per item; ${VAR}s are filled in at install.",
+  "apps": [
+    {
+      "id": "jellyfin",
+      "name": "Jellyfin",
+      "tagline": "Your own streaming service",
+      "category": "Media",
+      "description": "Stream your movies, shows and music to any device from a library on this machine. Free software, no accounts with anyone else.",
+      "icon": {
+        "letter": "J",
+        "color": "#8e5bd8"
+      },
+      "homepage": "https://jellyfin.org",
+      "web": {
+        "service": "jellyfin",
+        "port": 8096
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 1024,
+      "options": [
+        {
+          "key": "MEDIA_DIR",
+          "label": "Media folder",
+          "type": "path",
+          "default": "~/Media",
+          "help": "Where your movies, shows and music are. Created if it isn't there."
+        }
+      ],
+      "login": {
+        "note": "Make the first account when you open it."
+      },
+      "notes": "A Raspberry Pi 5 has no video encoder, so pick clients that play your files directly instead of transcoding.",
+      "compose": [
+        "services:",
+        "  jellyfin:",
+        "    image: jellyfin/jellyfin:latest",
+        "    user: \"${PUID}:${PGID}\"",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "      JELLYFIN_PublishedServerUrl: \"${APP_URL}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - \"${APP_DATA}/cache:/cache\"",
+        "      - \"${MEDIA_DIR}:/media\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8096\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "plex",
+      "name": "Plex Media Server",
+      "tagline": "Movies and shows, everywhere",
+      "category": "Media",
+      "description": "Organise your movies, shows and music and stream them to the Plex apps. Needs a free Plex account.",
+      "icon": {
+        "letter": "P",
+        "color": "#e5a00d"
+      },
+      "homepage": "https://www.plex.tv",
+      "web": {
+        "service": "plex",
+        "port": 32400,
+        "path": "/web"
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 1024,
+      "options": [
+        {
+          "key": "MEDIA_DIR",
+          "label": "Media folder",
+          "type": "path",
+          "default": "~/Media",
+          "help": "Where your movies, shows and music are. Created if it isn't there."
+        },
+        {
+          "key": "PLEX_CLAIM",
+          "label": "Claim token",
+          "type": "text",
+          "default": "",
+          "pattern": "^(claim-[A-Za-z0-9_-]{1,64})?$",
+          "help": "From plex.tv/claim (valid for 4 minutes): makes the server yours without a setup on the local network. Optional."
+        }
+      ],
+      "login": {
+        "note": "Sign in with your Plex account."
+      },
+      "compose": [
+        "services:",
+        "  plex:",
+        "    image: lscr.io/linuxserver/plex:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "      VERSION: docker",
+        "      PLEX_CLAIM: \"${PLEX_CLAIM}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - \"${MEDIA_DIR}:/media\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:32400\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "immich",
+      "name": "Immich",
+      "tagline": "Photo and video backup",
+      "category": "Photos",
+      "description": "Back up the photos and videos from your phone and browse them by place, face and date. A self-hosted Google Photos.",
+      "icon": {
+        "letter": "I",
+        "color": "#4250af"
+      },
+      "homepage": "https://immich.app",
+      "web": {
+        "service": "immich-server",
+        "port": 2283
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 4096,
+      "login": {
+        "note": "Make the first account when you open it."
+      },
+      "notes": "The phone app can't pass the Aegis login; to back up from it, set this app's tunnel to public (Immich has its own accounts).",
+      "compose": [
+        "services:",
+        "  immich-server:",
+        "    image: ghcr.io/immich-app/immich-server:release",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "      DB_PASSWORD: \"${SECRET_DB}\"",
+        "      DB_USERNAME: postgres",
+        "      DB_DATABASE_NAME: immich",
+        "    volumes:",
+        "      - \"${APP_DATA}/library:/data\"",
+        "      - /etc/localtime:/etc/localtime:ro",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:2283\"",
+        "    depends_on:",
+        "      - redis",
+        "      - database",
+        "    restart: unless-stopped",
+        "  immich-machine-learning:",
+        "    image: ghcr.io/immich-app/immich-machine-learning:release",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/model-cache:/cache\"",
+        "    restart: unless-stopped",
+        "  redis:",
+        "    image: docker.io/valkey/valkey:8",
+        "    healthcheck:",
+        "      test: redis-cli ping || exit 1",
+        "    restart: unless-stopped",
+        "  database:",
+        "    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0",
+        "    environment:",
+        "      POSTGRES_PASSWORD: \"${SECRET_DB}\"",
+        "      POSTGRES_USER: postgres",
+        "      POSTGRES_DB: immich",
+        "      POSTGRES_INITDB_ARGS: \"--data-checksums\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/postgres:/var/lib/postgresql/data\"",
+        "    shm_size: 128mb",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "photoprism",
+      "name": "PhotoPrism",
+      "tagline": "Browse and organise your photos",
+      "category": "Photos",
+      "description": "Indexes a folder of photos and videos and makes it searchable by place, colour, label and face. Your files stay where they are.",
+      "icon": {
+        "letter": "P",
+        "color": "#5e35b1"
+      },
+      "homepage": "https://www.photoprism.app",
+      "web": {
+        "service": "photoprism",
+        "port": 2342
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 3072,
+      "options": [
+        {
+          "key": "PHOTOS_DIR",
+          "label": "Photos folder",
+          "type": "path",
+          "default": "~/Pictures",
+          "help": "The photos to index. Created if it isn't there."
+        }
+      ],
+      "login": {
+        "user": "admin",
+        "secret": "SECRET_ADMIN"
+      },
+      "compose": [
+        "services:",
+        "  photoprism:",
+        "    image: photoprism/photoprism:latest",
+        "    security_opt:",
+        "      - seccomp:unconfined",
+        "      - apparmor:unconfined",
+        "    working_dir: /photoprism",
+        "    environment:",
+        "      PHOTOPRISM_ADMIN_USER: admin",
+        "      PHOTOPRISM_ADMIN_PASSWORD: \"${SECRET_ADMIN}\"",
+        "      PHOTOPRISM_AUTH_MODE: password",
+        "      PHOTOPRISM_SITE_URL: \"${APP_URL}/\"",
+        "      PHOTOPRISM_DISABLE_TLS: \"true\"",
+        "      PHOTOPRISM_DATABASE_DRIVER: sqlite",
+        "      PHOTOPRISM_UID: \"${PUID}\"",
+        "      PHOTOPRISM_GID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${PHOTOS_DIR}:/photoprism/originals\"",
+        "      - \"${APP_DATA}/storage:/photoprism/storage\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:2342\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "nextcloud",
+      "name": "Nextcloud",
+      "tagline": "Files, calendar and contacts",
+      "category": "Files",
+      "description": "Your own cloud for files, calendars, contacts and much more, with apps for every phone and computer.",
+      "icon": {
+        "letter": "N",
+        "color": "#0082c9"
+      },
+      "homepage": "https://nextcloud.com",
+      "web": {
+        "service": "nextcloud",
+        "port": 80
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 1024,
+      "login": {
+        "user": "admin",
+        "secret": "SECRET_ADMIN"
+      },
+      "notes": "It trusts the address the app store gave it; to open it on another name, add that to trusted_domains in config.php. The desktop and phone apps can't pass the Aegis login unless the tunnel is public.",
+      "compose": [
+        "services:",
+        "  nextcloud:",
+        "    image: nextcloud:apache",
+        "    environment:",
+        "      MYSQL_HOST: db",
+        "      MYSQL_DATABASE: nextcloud",
+        "      MYSQL_USER: nextcloud",
+        "      MYSQL_PASSWORD: \"${SECRET_DB}\"",
+        "      REDIS_HOST: redis",
+        "      NEXTCLOUD_ADMIN_USER: admin",
+        "      NEXTCLOUD_ADMIN_PASSWORD: \"${SECRET_ADMIN}\"",
+        "      NEXTCLOUD_TRUSTED_DOMAINS: \"${APP_HOST} localhost 127.0.0.1\"",
+        "      OVERWRITEPROTOCOL: https",
+        "      TRUSTED_PROXIES: \"10.0.0.0/8 172.16.0.0/12 192.168.0.0/16\"",
+        "      PHP_UPLOAD_LIMIT: 4G",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/html:/var/www/html\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:80\"",
+        "    depends_on:",
+        "      - db",
+        "      - redis",
+        "    restart: unless-stopped",
+        "  db:",
+        "    image: mariadb:11.4",
+        "    command: \"--transaction-isolation=READ-COMMITTED\"",
+        "    environment:",
+        "      MARIADB_ROOT_PASSWORD: \"${SECRET_DBROOT}\"",
+        "      MARIADB_DATABASE: nextcloud",
+        "      MARIADB_USER: nextcloud",
+        "      MARIADB_PASSWORD: \"${SECRET_DB}\"",
+        "      MARIADB_AUTO_UPGRADE: \"1\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/db:/var/lib/mysql\"",
+        "    restart: unless-stopped",
+        "  redis:",
+        "    image: redis:alpine",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "filebrowser",
+      "name": "File Browser",
+      "tagline": "A web file manager",
+      "category": "Files",
+      "description": "Upload, download, move, rename and share the files in one folder from any browser.",
+      "icon": {
+        "letter": "F",
+        "color": "#2979ff"
+      },
+      "homepage": "https://filebrowser.org",
+      "web": {
+        "service": "filebrowser",
+        "port": 80
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 64,
+      "options": [
+        {
+          "key": "FILES_DIR",
+          "label": "Files folder",
+          "type": "path",
+          "default": "~/Files",
+          "help": "The folder the app shows and changes. Created if it isn't there."
+        }
+      ],
+      "login": {
+        "user": "admin",
+        "note": "The first password is printed in the app's logs (older versions: admin)."
+      },
+      "compose": [
+        "services:",
+        "  filebrowser:",
+        "    image: filebrowser/filebrowser:latest",
+        "    user: \"${PUID}:${PGID}\"",
+        "    volumes:",
+        "      - \"${FILES_DIR}:/srv\"",
+        "      - \"${APP_DATA}/database:/database\"",
+        "      - \"${APP_DATA}/config:/config\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:80\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "syncthing",
+      "name": "Syncthing",
+      "tagline": "Keep folders in sync",
+      "category": "Files",
+      "description": "Keeps folders the same on your computers and phones, device to device, with no cloud in between.",
+      "icon": {
+        "letter": "S",
+        "color": "#0891d1"
+      },
+      "homepage": "https://syncthing.net",
+      "web": {
+        "service": "syncthing",
+        "port": 8384
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 128,
+      "options": [
+        {
+          "key": "SYNC_DIR",
+          "label": "Sync folder",
+          "type": "path",
+          "default": "~/Sync",
+          "help": "Shared with the app as /sync: add folders under it in Syncthing."
+        }
+      ],
+      "fixedPorts": [
+        {
+          "port": 22000,
+          "proto": "tcp",
+          "why": "syncing"
+        },
+        {
+          "port": 22000,
+          "proto": "udp",
+          "why": "syncing (QUIC)"
+        },
+        {
+          "port": 21027,
+          "proto": "udp",
+          "why": "finding devices on the LAN"
+        }
+      ],
+      "login": {
+        "note": "Set a GUI password under Actions → Settings → GUI if others can reach this machine."
+      },
+      "compose": [
+        "services:",
+        "  syncthing:",
+        "    image: syncthing/syncthing:latest",
+        "    hostname: aegis-syncthing",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/syncthing:/var/syncthing\"",
+        "      - \"${SYNC_DIR}:/sync\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8384\"",
+        "      - \"22000:22000/tcp\"",
+        "      - \"22000:22000/udp\"",
+        "      - \"21027:21027/udp\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "home-assistant",
+      "name": "Home Assistant",
+      "tagline": "Home automation that puts local control first",
+      "category": "Home",
+      "description": "Control lights, sensors and thousands of devices from one place, with automations that run on this machine.",
+      "icon": {
+        "letter": "H",
+        "color": "#18bcf2"
+      },
+      "homepage": "https://www.home-assistant.io",
+      "web": {
+        "service": "homeassistant",
+        "port": 8123
+      },
+      "network": "host",
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 1024,
+      "login": {
+        "note": "Make the first account when you open it."
+      },
+      "notes": "Runs on the host network (port 8123) so it can find devices. Its configuration.yaml already trusts Burrow's tunnel.",
+      "files": {
+        "config/configuration.yaml": "# Written once by the Aegis app store; yours to change.\n# Loads the default set of integrations. Do not remove.\ndefault_config:\n\n# Burrow's tunnel reaches Home Assistant from this machine and names the\n# visitor in X-Forwarded-For; without this, Home Assistant turns it away.\nhttp:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 127.0.0.1\n    - ::1\n\nautomation: !include automations.yaml\nscript: !include scripts.yaml\nscene: !include scenes.yaml\n",
+        "config/automations.yaml": "[]\n",
+        "config/scripts.yaml": "",
+        "config/scenes.yaml": ""
+      },
+      "compose": [
+        "services:",
+        "  homeassistant:",
+        "    image: ghcr.io/home-assistant/home-assistant:stable",
+        "    network_mode: host",
+        "    privileged: true",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - /etc/localtime:/etc/localtime:ro",
+        "      - /run/dbus:/run/dbus:ro",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "node-red",
+      "name": "Node-RED",
+      "tagline": "Wire devices and services together",
+      "category": "Home",
+      "description": "Build automations by connecting blocks in a browser: devices, web services, MQTT, schedules and more.",
+      "icon": {
+        "letter": "N",
+        "color": "#8f0000"
+      },
+      "homepage": "https://nodered.org",
+      "web": {
+        "service": "node-red",
+        "port": 1880
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "login": {
+        "note": "No password of its own: the Aegis login guards it."
+      },
+      "compose": [
+        "services:",
+        "  node-red:",
+        "    image: nodered/node-red:latest",
+        "    user: \"${PUID}:${PGID}\"",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/data\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:1880\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "esphome",
+      "name": "ESPHome",
+      "tagline": "Firmware for your ESP32 gadgets",
+      "category": "Home",
+      "description": "Write a few lines of YAML and flash custom firmware to ESP32 and ESP8266 boards, ready for Home Assistant.",
+      "icon": {
+        "letter": "E",
+        "color": "#000000"
+      },
+      "homepage": "https://esphome.io",
+      "web": {
+        "service": "esphome",
+        "port": 6052
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 1024,
+      "login": {
+        "note": "No password of its own: the Aegis login guards it."
+      },
+      "notes": "Device status uses ping instead of mDNS here. Flashing over USB needs the board plugged into the machine you browse from (the browser flasher).",
+      "compose": [
+        "services:",
+        "  esphome:",
+        "    image: ghcr.io/esphome/esphome:stable",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "      ESPHOME_DASHBOARD_USE_PING: \"true\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - /etc/localtime:/etc/localtime:ro",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:6052\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "homebox",
+      "name": "Homebox",
+      "tagline": "An inventory of your things",
+      "category": "Home",
+      "description": "Keep track of what you own, where it is, receipts, warranties and manuals. Built for homes, not warehouses.",
+      "icon": {
+        "letter": "H",
+        "color": "#5a4fcf"
+      },
+      "homepage": "https://homebox.software",
+      "web": {
+        "service": "homebox",
+        "port": 7745
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 128,
+      "login": {
+        "note": "Register the first account when you open it, then switch registration off in its settings."
+      },
+      "compose": [
+        "services:",
+        "  homebox:",
+        "    image: ghcr.io/sysadminsmedia/homebox:latest",
+        "    environment:",
+        "      HBOX_LOG_LEVEL: info",
+        "      HBOX_LOG_FORMAT: text",
+        "      HBOX_WEB_MAX_UPLOAD_SIZE: \"10\"",
+        "      HBOX_OPTIONS_ALLOW_REGISTRATION: \"true\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/data\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:7745\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "vaultwarden",
+      "name": "Vaultwarden",
+      "tagline": "A Bitwarden-compatible password manager",
+      "category": "Security",
+      "description": "Keeps your passwords in an encrypted vault that the official Bitwarden apps and browser extensions can use.",
+      "icon": {
+        "letter": "V",
+        "color": "#175ddc"
+      },
+      "homepage": "https://github.com/dani-garcia/vaultwarden",
+      "web": {
+        "service": "vaultwarden",
+        "port": 80
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 128,
+      "login": {
+        "note": "Create your account, then set SIGNUPS_ALLOWED to false."
+      },
+      "notes": "Behind the Aegis login only the web vault works. For the Bitwarden apps, make this tunnel public (Vaultwarden has its own login) after switching sign-ups off.",
+      "compose": [
+        "services:",
+        "  vaultwarden:",
+        "    image: vaultwarden/server:latest",
+        "    environment:",
+        "      DOMAIN: \"${APP_URL}\"",
+        "      SIGNUPS_ALLOWED: \"true\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/data\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:80\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "2fauth",
+      "name": "2FAuth",
+      "tagline": "Your two-factor codes on the web",
+      "category": "Security",
+      "description": "Keeps your two-factor (TOTP and HOTP) accounts in one place and shows their codes in any browser.",
+      "icon": {
+        "letter": "2",
+        "color": "#4a4a4a"
+      },
+      "homepage": "https://docs.2fauth.app",
+      "web": {
+        "service": "2fauth",
+        "port": 8000
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 128,
+      "login": {
+        "note": "Make the first account when you open it."
+      },
+      "compose": [
+        "services:",
+        "  2fauth:",
+        "    image: 2fauth/2fauth:latest",
+        "    environment:",
+        "      APP_NAME: 2FAuth",
+        "      APP_KEY: \"${SECRET_KEY}\"",
+        "      APP_URL: \"${APP_URL}\"",
+        "      APP_TIMEZONE: \"${TZ}\"",
+        "      TRUSTED_PROXIES: \"*\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/2fauth\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8000\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "adguard-home",
+      "name": "AdGuard Home",
+      "tagline": "Ad and tracker blocking for the whole network",
+      "category": "Network",
+      "description": "A DNS server that blocks ads, trackers and malware for every device that uses it, with a dashboard of what it stopped.",
+      "icon": {
+        "letter": "A",
+        "color": "#68bc71"
+      },
+      "homepage": "https://adguard.com/adguard-home/overview.html",
+      "web": {
+        "service": "adguardhome",
+        "port": 3000
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 128,
+      "fixedPorts": [
+        {
+          "port": 53,
+          "proto": "tcp",
+          "why": "DNS"
+        },
+        {
+          "port": 53,
+          "proto": "udp",
+          "why": "DNS"
+        }
+      ],
+      "login": {
+        "note": "The setup wizard makes the account. Keep the admin web interface on port 3000 there."
+      },
+      "notes": "Port 53 has to be free: on Ubuntu, systemd-resolved holds it (set DNSStubListener=no in /etc/systemd/resolved.conf and restart it). Then point your router's DNS at this machine.",
+      "compose": [
+        "services:",
+        "  adguardhome:",
+        "    image: adguard/adguardhome:latest",
+        "    volumes:",
+        "      - \"${APP_DATA}/work:/opt/adguardhome/work\"",
+        "      - \"${APP_DATA}/conf:/opt/adguardhome/conf\"",
+        "    ports:",
+        "      - \"53:53/tcp\"",
+        "      - \"53:53/udp\"",
+        "      - \"${BIND}:${PORT}:3000\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "pihole",
+      "name": "Pi-hole",
+      "tagline": "Network-wide ad blocking",
+      "category": "Network",
+      "description": "A DNS sinkhole that keeps ads and trackers off every device on your network, with a live query log.",
+      "icon": {
+        "letter": "P",
+        "color": "#96060c"
+      },
+      "homepage": "https://pi-hole.net",
+      "web": {
+        "service": "pihole",
+        "port": 80,
+        "path": "/admin/"
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "fixedPorts": [
+        {
+          "port": 53,
+          "proto": "tcp",
+          "why": "DNS"
+        },
+        {
+          "port": 53,
+          "proto": "udp",
+          "why": "DNS"
+        }
+      ],
+      "login": {
+        "secret": "SECRET_ADMIN"
+      },
+      "notes": "Port 53 has to be free: on Ubuntu, systemd-resolved holds it (set DNSStubListener=no in /etc/systemd/resolved.conf and restart it). Then point your router's DNS at this machine.",
+      "compose": [
+        "services:",
+        "  pihole:",
+        "    image: pihole/pihole:latest",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "      FTLCONF_webserver_api_password: \"${SECRET_ADMIN}\"",
+        "      FTLCONF_dns_listeningMode: all",
+        "    volumes:",
+        "      - \"${APP_DATA}/etc-pihole:/etc/pihole\"",
+        "    ports:",
+        "      - \"53:53/tcp\"",
+        "      - \"53:53/udp\"",
+        "      - \"${BIND}:${PORT}:80\"",
+        "    cap_add:",
+        "      - SYS_NICE",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "paperless-ngx",
+      "name": "Paperless-ngx",
+      "tagline": "Scan, index and find your paperwork",
+      "category": "Productivity",
+      "description": "Turns scanned letters and bills into searchable PDFs, tags them and files them away so you can find anything in seconds.",
+      "icon": {
+        "letter": "P",
+        "color": "#17541f"
+      },
+      "homepage": "https://docs.paperless-ngx.com",
+      "web": {
+        "service": "webserver",
+        "port": 8000
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 2048,
+      "login": {
+        "user": "admin",
+        "secret": "SECRET_ADMIN"
+      },
+      "notes": "Drop files into the consume folder in the app's data to have them imported.",
+      "compose": [
+        "services:",
+        "  broker:",
+        "    image: docker.io/library/redis:8",
+        "    volumes:",
+        "      - \"${APP_DATA}/redis:/data\"",
+        "    restart: unless-stopped",
+        "  webserver:",
+        "    image: ghcr.io/paperless-ngx/paperless-ngx:latest",
+        "    depends_on:",
+        "      - broker",
+        "    environment:",
+        "      PAPERLESS_REDIS: \"redis://broker:6379\"",
+        "      PAPERLESS_SECRET_KEY: \"${SECRET_KEY}\"",
+        "      PAPERLESS_URL: \"${APP_URL}\"",
+        "      PAPERLESS_TIME_ZONE: \"${TZ}\"",
+        "      PAPERLESS_ADMIN_USER: admin",
+        "      PAPERLESS_ADMIN_PASSWORD: \"${SECRET_ADMIN}\"",
+        "      PAPERLESS_OCR_LANGUAGE: eng",
+        "      USERMAP_UID: \"${PUID}\"",
+        "      USERMAP_GID: \"${PGID}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/usr/src/paperless/data\"",
+        "      - \"${APP_DATA}/media:/usr/src/paperless/media\"",
+        "      - \"${APP_DATA}/export:/usr/src/paperless/export\"",
+        "      - \"${APP_DATA}/consume:/usr/src/paperless/consume\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8000\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "stirling-pdf",
+      "name": "Stirling-PDF",
+      "tagline": "Every PDF tool, on your own machine",
+      "category": "Productivity",
+      "description": "Merge, split, compress, convert, sign and OCR PDFs in the browser without uploading them anywhere else.",
+      "icon": {
+        "letter": "S",
+        "color": "#d32f2f"
+      },
+      "homepage": "https://www.stirlingpdf.com",
+      "web": {
+        "service": "stirling-pdf",
+        "port": 8080
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 1024,
+      "login": {
+        "note": "No sign-in of its own by default: the Aegis login guards it."
+      },
+      "compose": [
+        "services:",
+        "  stirling-pdf:",
+        "    image: stirlingtools/stirling-pdf:latest",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/configs:/configs\"",
+        "      - \"${APP_DATA}/logs:/logs\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8080\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "memos",
+      "name": "Memos",
+      "tagline": "Quick notes, like a private timeline",
+      "category": "Productivity",
+      "description": "Jot down thoughts, links and to-dos in Markdown and find them again later. Light enough for any machine.",
+      "icon": {
+        "letter": "M",
+        "color": "#22a06b"
+      },
+      "homepage": "https://usememos.com",
+      "web": {
+        "service": "memos",
+        "port": 5230
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 128,
+      "login": {
+        "note": "Make the first account when you open it."
+      },
+      "compose": [
+        "services:",
+        "  memos:",
+        "    image: neosmemo/memos:stable",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/var/opt/memos\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:5230\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "linkding",
+      "name": "linkding",
+      "tagline": "A minimal bookmark manager",
+      "category": "Productivity",
+      "description": "Save and tag bookmarks, read them later and keep archived copies, with a browser extension to add them fast.",
+      "icon": {
+        "letter": "L",
+        "color": "#5856e0"
+      },
+      "homepage": "https://linkding.link",
+      "web": {
+        "service": "linkding",
+        "port": 9090
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "login": {
+        "user": "admin",
+        "secret": "SECRET_ADMIN"
+      },
+      "compose": [
+        "services:",
+        "  linkding:",
+        "    image: sissbruecker/linkding:latest",
+        "    environment:",
+        "      LD_SUPERUSER_NAME: admin",
+        "      LD_SUPERUSER_PASSWORD: \"${SECRET_ADMIN}\"",
+        "      LD_CSRF_TRUSTED_ORIGINS: \"${APP_URL}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/etc/linkding/data\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:9090\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "actual",
+      "name": "Actual Budget",
+      "tagline": "Envelope budgeting that's yours",
+      "category": "Productivity",
+      "description": "A fast, private budgeting app built on envelope budgeting, with sync between your devices.",
+      "icon": {
+        "letter": "A",
+        "color": "#8719e0"
+      },
+      "homepage": "https://actualbudget.org",
+      "web": {
+        "service": "actual",
+        "port": 5006
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "login": {
+        "note": "Set the server password when you first open it."
+      },
+      "notes": "Open it on its Aegis address (HTTPS): browsers won't run it over plain HTTP on the LAN.",
+      "compose": [
+        "services:",
+        "  actual:",
+        "    image: actualbudget/actual-server:latest",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/data\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:5006\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "vikunja",
+      "name": "Vikunja",
+      "tagline": "To-do lists and projects",
+      "category": "Productivity",
+      "description": "Organise tasks in lists, kanban boards, Gantt charts and tables, alone or with your household.",
+      "icon": {
+        "letter": "V",
+        "color": "#196aff"
+      },
+      "homepage": "https://vikunja.io",
+      "web": {
+        "service": "vikunja",
+        "port": 3456
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 128,
+      "login": {
+        "note": "Make the first account when you open it."
+      },
+      "compose": [
+        "services:",
+        "  vikunja:",
+        "    image: vikunja/vikunja:latest",
+        "    user: \"${PUID}:${PGID}\"",
+        "    environment:",
+        "      VIKUNJA_SERVICE_PUBLICURL: \"${APP_URL}/\"",
+        "      VIKUNJA_SERVICE_JWTSECRET: \"${SECRET_JWT}\"",
+        "      VIKUNJA_SERVICE_TIMEZONE: \"${TZ}\"",
+        "      VIKUNJA_DATABASE_TYPE: sqlite",
+        "      VIKUNJA_DATABASE_PATH: /db/vikunja.db",
+        "    volumes:",
+        "      - \"${APP_DATA}/files:/app/vikunja/files\"",
+        "      - \"${APP_DATA}/db:/db\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:3456\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "freshrss",
+      "name": "FreshRSS",
+      "tagline": "Your news feeds in one place",
+      "category": "Productivity",
+      "description": "Follow websites, blogs and podcasts through their RSS feeds and read them in a clean, fast reader.",
+      "icon": {
+        "letter": "F",
+        "color": "#0062be"
+      },
+      "homepage": "https://freshrss.org",
+      "web": {
+        "service": "freshrss",
+        "port": 80
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 128,
+      "login": {
+        "note": "The setup wizard makes the first account."
+      },
+      "compose": [
+        "services:",
+        "  freshrss:",
+        "    image: freshrss/freshrss:latest",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "      CRON_MIN: \"3,33\"",
+        "      TRUSTED_PROXY: \"127.0.0.1/32 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/var/www/FreshRSS/data\"",
+        "      - \"${APP_DATA}/extensions:/var/www/FreshRSS/extensions\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:80\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "excalidraw",
+      "name": "Excalidraw",
+      "tagline": "A hand-drawn style whiteboard",
+      "category": "Productivity",
+      "description": "Sketch diagrams and ideas that look hand-drawn. Drawings stay in your browser unless you export them.",
+      "icon": {
+        "letter": "E",
+        "color": "#6965db"
+      },
+      "homepage": "https://excalidraw.com",
+      "web": {
+        "service": "excalidraw",
+        "port": 80
+      },
+      "arch": [
+        "amd64"
+      ],
+      "minRam": 64,
+      "login": {
+        "note": "No accounts: drawings are kept in your browser."
+      },
+      "compose": [
+        "services:",
+        "  excalidraw:",
+        "    image: excalidraw/excalidraw:latest",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:80\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "ntfy",
+      "name": "ntfy",
+      "tagline": "Push notifications from anything",
+      "category": "Productivity",
+      "description": "Send notifications to your phone or desktop from scripts and servers with a single HTTP request.",
+      "icon": {
+        "letter": "n",
+        "color": "#338574"
+      },
+      "homepage": "https://ntfy.sh",
+      "web": {
+        "service": "ntfy",
+        "port": 80
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 64,
+      "login": {
+        "note": "Open by default: anyone who reaches it may publish. The Aegis login guards the web app."
+      },
+      "notes": "Scripts and the phone app can't pass the Aegis login. Use an Aegis API key with the Apps scope, or make the tunnel public and set up ntfy's own users.",
+      "compose": [
+        "services:",
+        "  ntfy:",
+        "    image: binwiederhier/ntfy:latest",
+        "    command:",
+        "      - serve",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "      NTFY_BASE_URL: \"${APP_URL}\"",
+        "      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db",
+        "      NTFY_BEHIND_PROXY: \"true\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/cache:/var/cache/ntfy\"",
+        "      - \"${APP_DATA}/etc:/etc/ntfy\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:80\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "gitea",
+      "name": "Gitea",
+      "tagline": "Your own Git hosting",
+      "category": "Developer",
+      "description": "Git repositories with issues, pull requests, a wiki and CI, in one small program.",
+      "icon": {
+        "letter": "G",
+        "color": "#609926"
+      },
+      "homepage": "https://about.gitea.com",
+      "web": {
+        "service": "gitea",
+        "port": 3000
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 512,
+      "login": {
+        "note": "The first account you register becomes the administrator."
+      },
+      "notes": "SSH isn't published; clone over HTTPS. Git on the command line can't pass the Aegis login without an Aegis API key (Apps scope).",
+      "compose": [
+        "services:",
+        "  gitea:",
+        "    image: gitea/gitea:latest",
+        "    environment:",
+        "      USER_UID: \"${PUID}\"",
+        "      USER_GID: \"${PGID}\"",
+        "      GITEA__database__DB_TYPE: sqlite3",
+        "      GITEA__server__ROOT_URL: \"${APP_URL}/\"",
+        "      GITEA__server__DISABLE_SSH: \"true\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/data\"",
+        "      - /etc/localtime:/etc/localtime:ro",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:3000\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "code-server",
+      "name": "code-server",
+      "tagline": "VS Code in the browser",
+      "category": "Developer",
+      "description": "The VS Code editor running on this machine, opened from any browser, with its terminal and extensions.",
+      "icon": {
+        "letter": "C",
+        "color": "#007acc"
+      },
+      "homepage": "https://coder.com/docs/code-server",
+      "web": {
+        "service": "code-server",
+        "port": 8443
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 1024,
+      "login": {
+        "secret": "SECRET_ADMIN"
+      },
+      "compose": [
+        "services:",
+        "  code-server:",
+        "    image: lscr.io/linuxserver/code-server:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "      PASSWORD: \"${SECRET_ADMIN}\"",
+        "      DEFAULT_WORKSPACE: /config/workspace",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8443\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "portainer",
+      "name": "Portainer",
+      "tagline": "Manage Docker from the browser",
+      "category": "Developer",
+      "description": "See and manage the containers, images, volumes and networks on this machine from a web dashboard.",
+      "icon": {
+        "letter": "P",
+        "color": "#13bef9"
+      },
+      "homepage": "https://www.portainer.io",
+      "web": {
+        "service": "portainer",
+        "port": 9000
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "login": {
+        "note": "Create the admin account within 5 minutes of the first start, or restart the app."
+      },
+      "compose": [
+        "services:",
+        "  portainer:",
+        "    image: portainer/portainer-ce:lts",
+        "    volumes:",
+        "      - /var/run/docker.sock:/var/run/docker.sock",
+        "      - \"${APP_DATA}/data:/data\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:9000\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "it-tools",
+      "name": "IT-Tools",
+      "tagline": "Handy tools for developers",
+      "category": "Developer",
+      "description": "Dozens of small tools in one page: encoders, converters, generators, hashes, JWT and more.",
+      "icon": {
+        "letter": "IT",
+        "color": "#18a058"
+      },
+      "homepage": "https://it-tools.tech",
+      "web": {
+        "service": "it-tools",
+        "port": 80
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 64,
+      "login": {
+        "note": "No accounts: everything runs in your browser."
+      },
+      "compose": [
+        "services:",
+        "  it-tools:",
+        "    image: corentinth/it-tools:latest",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:80\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "dozzle",
+      "name": "Dozzle",
+      "tagline": "Live logs of your containers",
+      "category": "Developer",
+      "description": "Follow the logs of every container on this machine live in the browser, with search and split views.",
+      "icon": {
+        "letter": "D",
+        "color": "#f1c40f"
+      },
+      "homepage": "https://dozzle.dev",
+      "web": {
+        "service": "dozzle",
+        "port": 8080
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 64,
+      "login": {
+        "note": "No password of its own: the Aegis login guards it."
+      },
+      "compose": [
+        "services:",
+        "  dozzle:",
+        "    image: amir20/dozzle:latest",
+        "    volumes:",
+        "      - /var/run/docker.sock:/var/run/docker.sock:ro",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8080\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "uptime-kuma",
+      "name": "Uptime Kuma",
+      "tagline": "Is it up? Status pages and alerts",
+      "category": "Monitoring",
+      "description": "Watches your websites and services and tells you on Telegram, Discord, email and more when one goes down.",
+      "icon": {
+        "letter": "U",
+        "color": "#5cdd8b"
+      },
+      "homepage": "https://uptime.kuma.pet",
+      "web": {
+        "service": "uptime-kuma",
+        "port": 3001
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "login": {
+        "note": "Make the first account when you open it."
+      },
+      "compose": [
+        "services:",
+        "  uptime-kuma:",
+        "    image: louislam/uptime-kuma:2",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/app/data\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:3001\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "grafana",
+      "name": "Grafana",
+      "tagline": "Dashboards for your data",
+      "category": "Monitoring",
+      "description": "Graphs and dashboards for metrics and logs from Prometheus, InfluxDB, databases and many more sources.",
+      "icon": {
+        "letter": "G",
+        "color": "#f46800"
+      },
+      "homepage": "https://grafana.com/oss/grafana/",
+      "web": {
+        "service": "grafana",
+        "port": 3000
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "login": {
+        "user": "admin",
+        "secret": "SECRET_ADMIN"
+      },
+      "compose": [
+        "services:",
+        "  grafana:",
+        "    image: grafana/grafana:latest",
+        "    user: \"${PUID}:${PGID}\"",
+        "    environment:",
+        "      GF_SECURITY_ADMIN_USER: admin",
+        "      GF_SECURITY_ADMIN_PASSWORD: \"${SECRET_ADMIN}\"",
+        "      GF_SERVER_ROOT_URL: \"${APP_URL}/\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/var/lib/grafana\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:3000\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "glances",
+      "name": "Glances",
+      "tagline": "This machine at a glance",
+      "category": "Monitoring",
+      "description": "CPU, memory, disks, network, sensors and containers of this machine, live in one web page.",
+      "icon": {
+        "letter": "G",
+        "color": "#2b7a78"
+      },
+      "homepage": "https://nicolargo.github.io/glances/",
+      "web": {
+        "service": "glances",
+        "port": 61208
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 128,
+      "login": {
+        "note": "No password of its own: the Aegis login guards it."
+      },
+      "compose": [
+        "services:",
+        "  glances:",
+        "    image: nicolargo/glances:latest-full",
+        "    pid: host",
+        "    environment:",
+        "      GLANCES_OPT: \"-w\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - /var/run/docker.sock:/var/run/docker.sock:ro",
+        "      - /etc/os-release:/etc/os-release:ro",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:61208\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "changedetection",
+      "name": "changedetection.io",
+      "tagline": "Know when a web page changes",
+      "category": "Monitoring",
+      "description": "Watches web pages for changes (prices, stock, news, documents) and notifies you when they do.",
+      "icon": {
+        "letter": "C",
+        "color": "#3056d3"
+      },
+      "homepage": "https://changedetection.io",
+      "web": {
+        "service": "changedetection",
+        "port": 5000
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "login": {
+        "note": "No password by default: the Aegis login guards it."
+      },
+      "compose": [
+        "services:",
+        "  changedetection:",
+        "    image: ghcr.io/dgtlmoon/changedetection.io:latest",
+        "    environment:",
+        "      BASE_URL: \"${APP_URL}\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/datastore:/datastore\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:5000\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "sonarr",
+      "name": "Sonarr",
+      "tagline": "TV shows, found and sorted",
+      "category": "Downloads",
+      "description": "Watches for new episodes of your shows, sends them to your download client and files them in your library.",
+      "icon": {
+        "letter": "S",
+        "color": "#35c5f4"
+      },
+      "homepage": "https://sonarr.tv",
+      "web": {
+        "service": "sonarr",
+        "port": 8989
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 512,
+      "options": [
+        {
+          "key": "MEDIA_DIR",
+          "label": "Media folder",
+          "type": "path",
+          "default": "~/Media",
+          "help": "Where your movies, shows and music are. Created if it isn't there."
+        },
+        {
+          "key": "DOWNLOADS_DIR",
+          "label": "Downloads folder",
+          "type": "path",
+          "default": "~/Downloads",
+          "help": "Where finished downloads land. Created if it isn't there."
+        }
+      ],
+      "login": {
+        "note": "Choose how to sign in (a form login) when you first open it."
+      },
+      "compose": [
+        "services:",
+        "  sonarr:",
+        "    image: lscr.io/linuxserver/sonarr:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - \"${MEDIA_DIR}:/media\"",
+        "      - \"${DOWNLOADS_DIR}:/downloads\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8989\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "radarr",
+      "name": "Radarr",
+      "tagline": "Movies, found and sorted",
+      "category": "Downloads",
+      "description": "Finds the movies you want, sends them to your download client and files them in your library.",
+      "icon": {
+        "letter": "R",
+        "color": "#ffc230"
+      },
+      "homepage": "https://radarr.video",
+      "web": {
+        "service": "radarr",
+        "port": 7878
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 512,
+      "options": [
+        {
+          "key": "MEDIA_DIR",
+          "label": "Media folder",
+          "type": "path",
+          "default": "~/Media",
+          "help": "Where your movies, shows and music are. Created if it isn't there."
+        },
+        {
+          "key": "DOWNLOADS_DIR",
+          "label": "Downloads folder",
+          "type": "path",
+          "default": "~/Downloads",
+          "help": "Where finished downloads land. Created if it isn't there."
+        }
+      ],
+      "login": {
+        "note": "Choose how to sign in (a form login) when you first open it."
+      },
+      "compose": [
+        "services:",
+        "  radarr:",
+        "    image: lscr.io/linuxserver/radarr:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - \"${MEDIA_DIR}:/media\"",
+        "      - \"${DOWNLOADS_DIR}:/downloads\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:7878\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "lidarr",
+      "name": "Lidarr",
+      "tagline": "Music, found and sorted",
+      "category": "Downloads",
+      "description": "Follows your favourite artists, fetches new albums through your download client and files them in your music library.",
+      "icon": {
+        "letter": "L",
+        "color": "#00a65b"
+      },
+      "homepage": "https://lidarr.audio",
+      "web": {
+        "service": "lidarr",
+        "port": 8686
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 512,
+      "options": [
+        {
+          "key": "MUSIC_DIR",
+          "label": "Music folder",
+          "type": "path",
+          "default": "~/Music",
+          "help": "Your music library. Created if it isn't there."
+        },
+        {
+          "key": "DOWNLOADS_DIR",
+          "label": "Downloads folder",
+          "type": "path",
+          "default": "~/Downloads",
+          "help": "Where finished downloads land. Created if it isn't there."
+        }
+      ],
+      "login": {
+        "note": "Choose how to sign in (a form login) when you first open it."
+      },
+      "compose": [
+        "services:",
+        "  lidarr:",
+        "    image: lscr.io/linuxserver/lidarr:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - \"${MUSIC_DIR}:/music\"",
+        "      - \"${DOWNLOADS_DIR}:/downloads\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8686\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "prowlarr",
+      "name": "Prowlarr",
+      "tagline": "One place for your indexers",
+      "category": "Downloads",
+      "description": "Manages your torrent trackers and Usenet indexers once and hands them to Sonarr, Radarr and Lidarr.",
+      "icon": {
+        "letter": "P",
+        "color": "#e66000"
+      },
+      "homepage": "https://prowlarr.com",
+      "web": {
+        "service": "prowlarr",
+        "port": 9696
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "options": [],
+      "login": {
+        "note": "Choose how to sign in (a form login) when you first open it."
+      },
+      "compose": [
+        "services:",
+        "  prowlarr:",
+        "    image: lscr.io/linuxserver/prowlarr:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:9696\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "bazarr",
+      "name": "Bazarr",
+      "tagline": "Subtitles for your library",
+      "category": "Downloads",
+      "description": "Finds and downloads subtitles in your languages for the shows and movies Sonarr and Radarr manage.",
+      "icon": {
+        "letter": "B",
+        "color": "#2c3e50"
+      },
+      "homepage": "https://www.bazarr.media",
+      "web": {
+        "service": "bazarr",
+        "port": 6767
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "options": [
+        {
+          "key": "MEDIA_DIR",
+          "label": "Media folder",
+          "type": "path",
+          "default": "~/Media",
+          "help": "Where your movies, shows and music are. Created if it isn't there."
+        }
+      ],
+      "login": {
+        "note": "Choose how to sign in (a form login) when you first open it."
+      },
+      "compose": [
+        "services:",
+        "  bazarr:",
+        "    image: lscr.io/linuxserver/bazarr:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - \"${MEDIA_DIR}:/media\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:6767\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "qbittorrent",
+      "name": "qBittorrent",
+      "tagline": "A torrent client with a web UI",
+      "category": "Downloads",
+      "description": "Downloads torrents on this machine, controlled from the browser, and works with Sonarr and Radarr.",
+      "icon": {
+        "letter": "q",
+        "color": "#2f67ba"
+      },
+      "homepage": "https://www.qbittorrent.org",
+      "web": {
+        "service": "qbittorrent",
+        "port": 8080
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "options": [
+        {
+          "key": "DOWNLOADS_DIR",
+          "label": "Downloads folder",
+          "type": "path",
+          "default": "~/Downloads",
+          "help": "Where finished downloads land. Created if it isn't there."
+        }
+      ],
+      "fixedPorts": [
+        {
+          "port": 6881,
+          "proto": "tcp",
+          "why": "torrent peers"
+        },
+        {
+          "port": 6881,
+          "proto": "udp",
+          "why": "torrent peers"
+        }
+      ],
+      "login": {
+        "user": "admin",
+        "note": "A temporary password is printed in the app's logs; change it under Tools → Options → Web UI."
+      },
+      "compose": [
+        "services:",
+        "  qbittorrent:",
+        "    image: lscr.io/linuxserver/qbittorrent:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "      WEBUI_PORT: \"8080\"",
+        "      TORRENTING_PORT: \"6881\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - \"${DOWNLOADS_DIR}:/downloads\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8080\"",
+        "      - \"6881:6881/tcp\"",
+        "      - \"6881:6881/udp\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "transmission",
+      "name": "Transmission",
+      "tagline": "A light torrent client",
+      "category": "Downloads",
+      "description": "A small, simple torrent client with a web interface, gentle on a Raspberry Pi.",
+      "icon": {
+        "letter": "T",
+        "color": "#c4302b"
+      },
+      "homepage": "https://transmissionbt.com",
+      "web": {
+        "service": "transmission",
+        "port": 9091
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 128,
+      "options": [
+        {
+          "key": "DOWNLOADS_DIR",
+          "label": "Downloads folder",
+          "type": "path",
+          "default": "~/Downloads",
+          "help": "Where finished downloads land. Created if it isn't there."
+        }
+      ],
+      "fixedPorts": [
+        {
+          "port": 51413,
+          "proto": "tcp",
+          "why": "torrent peers"
+        },
+        {
+          "port": 51413,
+          "proto": "udp",
+          "why": "torrent peers"
+        }
+      ],
+      "login": {
+        "note": "No password of its own: the Aegis login guards it."
+      },
+      "compose": [
+        "services:",
+        "  transmission:",
+        "    image: lscr.io/linuxserver/transmission:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - \"${DOWNLOADS_DIR}:/downloads\"",
+        "      - \"${APP_DATA}/watch:/watch\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:9091\"",
+        "      - \"51413:51413/tcp\"",
+        "      - \"51413:51413/udp\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "navidrome",
+      "name": "Navidrome",
+      "tagline": "Your music collection, streamed",
+      "category": "Books & Audio",
+      "description": "Streams your own music library to the browser and to any Subsonic-compatible app on your phone.",
+      "icon": {
+        "letter": "N",
+        "color": "#0084ff"
+      },
+      "homepage": "https://www.navidrome.org",
+      "web": {
+        "service": "navidrome",
+        "port": 4533
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "options": [
+        {
+          "key": "MUSIC_DIR",
+          "label": "Music folder",
+          "type": "path",
+          "default": "~/Music",
+          "help": "Your music library. Created if it isn't there."
+        }
+      ],
+      "login": {
+        "note": "Make the first account when you open it."
+      },
+      "notes": "Subsonic apps can't pass the Aegis login; make the tunnel public for them (Navidrome has its own accounts).",
+      "compose": [
+        "services:",
+        "  navidrome:",
+        "    image: deluan/navidrome:latest",
+        "    user: \"${PUID}:${PGID}\"",
+        "    environment:",
+        "      ND_LOGLEVEL: info",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/data\"",
+        "      - \"${MUSIC_DIR}:/music:ro\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:4533\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "audiobookshelf",
+      "name": "Audiobookshelf",
+      "tagline": "Audiobooks and podcasts",
+      "category": "Books & Audio",
+      "description": "Streams your audiobooks and podcasts, remembers where you stopped and syncs progress with its phone apps.",
+      "icon": {
+        "letter": "A",
+        "color": "#c47a2c"
+      },
+      "homepage": "https://www.audiobookshelf.org",
+      "web": {
+        "service": "audiobookshelf",
+        "port": 80
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "options": [
+        {
+          "key": "AUDIOBOOKS_DIR",
+          "label": "Audiobooks folder",
+          "type": "path",
+          "default": "~/Audiobooks",
+          "help": "Your audiobook library. Created if it isn't there."
+        }
+      ],
+      "login": {
+        "note": "Make the first account when you open it."
+      },
+      "compose": [
+        "services:",
+        "  audiobookshelf:",
+        "    image: ghcr.io/advplyr/audiobookshelf:latest",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${AUDIOBOOKS_DIR}:/audiobooks\"",
+        "      - \"${APP_DATA}/podcasts:/podcasts\"",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - \"${APP_DATA}/metadata:/metadata\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:80\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "calibre-web",
+      "name": "Calibre-Web",
+      "tagline": "Read and share your e-books",
+      "category": "Books & Audio",
+      "description": "A clean web app to browse, read and download the books in a Calibre library, and send them to an e-reader.",
+      "icon": {
+        "letter": "C",
+        "color": "#45818e"
+      },
+      "homepage": "https://github.com/janeczku/calibre-web",
+      "web": {
+        "service": "calibre-web",
+        "port": 8083
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "options": [
+        {
+          "key": "BOOKS_DIR",
+          "label": "Books folder",
+          "type": "path",
+          "default": "~/Books",
+          "help": "Your e-book library. Created if it isn't there."
+        }
+      ],
+      "login": {
+        "user": "admin",
+        "password": "admin123",
+        "note": "Change it after the first sign-in."
+      },
+      "notes": "The books folder needs a Calibre library (metadata.db) in it; Calibre on your computer makes one.",
+      "compose": [
+        "services:",
+        "  calibre-web:",
+        "    image: lscr.io/linuxserver/calibre-web:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "      - \"${BOOKS_DIR}:/books\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8083\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "kavita",
+      "name": "Kavita",
+      "tagline": "Comics, manga and e-books",
+      "category": "Books & Audio",
+      "description": "A fast reading server for comics, manga and e-books, with a reader in the browser and progress tracking.",
+      "icon": {
+        "letter": "K",
+        "color": "#4ac694"
+      },
+      "homepage": "https://www.kavitareader.com",
+      "web": {
+        "service": "kavita",
+        "port": 5000
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 512,
+      "options": [
+        {
+          "key": "BOOKS_DIR",
+          "label": "Books folder",
+          "type": "path",
+          "default": "~/Books",
+          "help": "Your e-book library. Created if it isn't there."
+        }
+      ],
+      "login": {
+        "note": "Make the first account when you open it."
+      },
+      "compose": [
+        "services:",
+        "  kavita:",
+        "    image: jvmilazz0/kavita:latest",
+        "    environment:",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/kavita/config\"",
+        "      - \"${BOOKS_DIR}:/books\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:5000\"",
+        "    restart: unless-stopped"
+      ]
+    },
+    {
+      "id": "mealie",
+      "name": "Mealie",
+      "tagline": "Recipes and meal plans",
+      "category": "Food",
+      "description": "Import recipes from any website, plan the week's meals and build the shopping list from them.",
+      "icon": {
+        "letter": "M",
+        "color": "#e58325"
+      },
+      "homepage": "https://mealie.io",
+      "web": {
+        "service": "mealie",
+        "port": 9000
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 512,
+      "login": {
+        "user": "changeme@example.com",
+        "password": "MyPassword",
+        "note": "Change both after the first sign-in."
+      },
+      "compose": [
+        "services:",
+        "  mealie:",
+        "    image: ghcr.io/mealie-recipes/mealie:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "      ALLOW_SIGNUP: \"false\"",
+        "      BASE_URL: \"${APP_URL}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/app/data\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:9000\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "grocy",
+      "name": "Grocy",
+      "tagline": "Groceries and household management",
+      "category": "Food",
+      "description": "Knows what's in your fridge and pantry, what expires soon, and what to buy next. Chores and batteries too.",
+      "icon": {
+        "letter": "G",
+        "color": "#337ab7"
+      },
+      "homepage": "https://grocy.info",
+      "web": {
+        "service": "grocy",
+        "port": 80
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 128,
+      "login": {
+        "user": "admin",
+        "password": "admin",
+        "note": "Change it after the first sign-in."
+      },
+      "compose": [
+        "services:",
+        "  grocy:",
+        "    image: lscr.io/linuxserver/grocy:latest",
+        "    environment:",
+        "      PUID: \"${PUID}\"",
+        "      PGID: \"${PGID}\"",
+        "      TZ: \"${TZ}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/config:/config\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:80\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    },
+    {
+      "id": "kitchenowl",
+      "name": "KitchenOwl",
+      "tagline": "Shopping lists and recipes for the household",
+      "category": "Food",
+      "description": "A shared shopping list that learns what you buy, with recipes, meal planning and expense tracking.",
+      "icon": {
+        "letter": "K",
+        "color": "#2c8c5a"
+      },
+      "homepage": "https://kitchenowl.org",
+      "web": {
+        "service": "kitchenowl",
+        "port": 8080
+      },
+      "arch": [
+        "amd64",
+        "arm64"
+      ],
+      "minRam": 256,
+      "login": {
+        "note": "The first account you make becomes the administrator."
+      },
+      "compose": [
+        "services:",
+        "  kitchenowl:",
+        "    image: tombursch/kitchenowl:latest",
+        "    environment:",
+        "      JWT_SECRET_KEY: \"${SECRET_JWT}\"",
+        "    volumes:",
+        "      - \"${APP_DATA}/data:/data\"",
+        "    ports:",
+        "      - \"${BIND}:${PORT}:8080\"",
+        "    restart: unless-stopped"
+      ],
+      "options": []
+    }
+  ]
+}

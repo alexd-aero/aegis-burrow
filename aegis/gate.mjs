@@ -73,6 +73,7 @@ import { CATALOG as FLEET_APPS, install as fleetInstall, swap as fleetSwap, tran
 import { Pack } from "./pack.mjs";
 import { Updater } from "./updater.mjs";
 import { listIntegrations, getIntegration, publicView, forgeDesktops, forgeAction, addonView } from "./integrations.mjs";
+import { AppStore, appstoreRoute } from "./appstore.mjs";
 
 const settings = new Settings();
 const LISTEN = { host: "127.0.0.1", port: 4310, ...settings.get("listen") };
@@ -377,6 +378,35 @@ const addons = new Addons({
     return e;
   },
 });
+// ---------- the app store (aegis/appstore.mjs) ----------
+// Homelab apps as Docker Compose projects in DATA/apps/<id>, each published
+// on a Burrow tunnel of its own with access "login" (unless asked not to).
+const appstore = new AppStore({
+  dataDir: DATA, log,
+  // ports an app mustn't take: ours, the edge's, every tunnel's key and target
+  ports: () => [LISTEN.port, ...EDGE_PORTS, ...tunnels.list().flatMap((t) => [t.port, t.targetPort])],
+  tunnels: {
+    list: () => tunnels.list(),
+    create: (spec) => {
+      if (!burrow.on) throw new Error("Burrow is switched off (Settings → Modules), so the app has no address of its own yet.");
+      return tunnels.create(spec);
+    },
+    remove: (port) => tunnels.remove(port),
+  },
+  // the name a tunnel called <sub> will have (on the wildcard, or the linked domain), for apps that must know it
+  appHost: (sub) => (!burrow.on ? null : tunnels.wildcard ? `${sub}.${tunnels.wbase}` : tunnels.domain ? `${sub}.${tunnels.parent}` : null),
+});
+// an install takes minutes: the bell says how it went
+appstore.on("job", (j) => {
+  if (j.kind !== "install" && j.state !== "error") return;
+  try {
+    notify("aegis", j.state === "done"
+      ? { level: "info", key: `appstore-${j.app}`, title: `${j.label.replace(/^Installing /, "")} is installed`,
+          body: j.result?.publish?.url ? `Open it at ${j.result.publish.url}` : j.result?.publish?.why ? `No address of its own yet: ${j.result.publish.why}` : "" }
+      : { level: "warn", key: `appstore-${j.app}`, title: `${j.label} didn't finish`, body: String(j.error || "").slice(0, 600) });
+  } catch (e) { log("appstore:", e.message); }
+});
+
 // Burrow Pages (GitHub & GitLab Pages behind a password) is an addon of its own;
 // while it is installed, Burrow offers sites.
 const PAGES = "burrow-pages";
@@ -1837,6 +1867,12 @@ async function handleApi(req, res, path, url) {
       let choice;
       try { choice = await unwrapSealed(body); } catch { return sendJson(res, 400, { error: "Secure handshake failed. Reload and try again." }); }
       return sendJson(res, 200, pack.run(choice));
+    }
+    // the app store (aegis/appstore.mjs): its routes return {status, json}
+    if (path === "/__gate/api/appstore" || path.startsWith("/__gate/api/appstore/")) {
+      const r = await appstoreRoute(appstore, { method: req.method, path: path.slice("/__gate/api/appstore".length) || "/", query: url.searchParams,
+                                                readJson: () => readJsonBody(req), audit: (event, extra) => audit(event, req, extra) });
+      return sendJson(res, r.status, r.json);
     }
     // Burrow: the tunnel API (burrow/index.mjs)
     // a tunnel's own password comes sealed, like the login (sealedPassword)
