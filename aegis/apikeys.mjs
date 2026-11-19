@@ -24,7 +24,7 @@ export const SCOPES = {
   full:     { name: "Everything", note: "Every scope below, and every app. The same as you, signed in (except keys and the login)." },
   read:     { name: "Read", note: "Every GET: status, tunnels, addons, machines, domains, settings, activity." },
   tunnels:  { name: "Tunnels", note: "Create, change, switch off and remove Burrow tunnels; Burrow on or off." },
-  addons:   { name: "Addons", note: "Install, update, roll back and remove addons, run their actions, and their own APIs (/x/<id>)." },
+  addons:   { name: "Addons", note: "Install, update, roll back and remove addons, run their actions, and their own APIs (/x/<id>); install and manage app store apps." },
   machines: { name: "Machines", note: "Link, probe and manage machines (Fleet): install apps, move and copy files, standby." },
   network:  { name: "Network", note: "Domains, Cloudflare, the VPS relay, Serveo and the shield (bans, allow list)." },
   system:   { name: "System", note: "Updates and rollback, themes, preferences, Termix, notices and the pack." },
@@ -40,9 +40,10 @@ export function scopeFor(method, path) {
   if (/^\/(keys|devkeys)(\/|$)/.test(path)) return "never";
   if (/^\/(askpass)(\/|$)/.test(path) || /^\/addons\/[a-z0-9-]+\/runspec$/.test(path) || /^\/addons\/jobs\/[0-9a-f]{12}\/(line|done)$/.test(path)) return "never";
   if (/^\/(password|setup)$/.test(path) || /^\/sso(\/|$)/.test(path)) return "never";          // the login, and single sign-on (who may sign in)
+  if (/^\/appstore\/[a-z0-9-]+\/credentials$/.test(path)) return "addons";                  // an app's generated password is more than a read
   if (method === "GET" || method === "HEAD") return "read";
   if (/^\/(tunnels|ports|module)(\/|$)/.test(path)) return "tunnels";
-  if (/^\/(addons?|bridge|x|integrations)(\/|$)/.test(path)) return "addons";
+  if (/^\/(addons?|bridge|x|integrations|appstore)(\/|$)/.test(path)) return "addons";            // the app store installs apps too
   if (/^\/fleet(\/|$)/.test(path)) return "machines";
   if (/^\/(cf|domains|dns|relay|serveo|shield|ipintel)(\/|$)/.test(path)) return "network";
   return "system";

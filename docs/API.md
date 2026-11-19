@@ -26,7 +26,7 @@ Authorization: Bearer aegis_<id>_<secret>        (or  X-Aegis-Key: aegis_…)
 | `full` | Everything below, and every app. Same as you signed in (but no keys, no login). |
 | `read` | Every `GET`. Any writing scope can read too. |
 | `tunnels` | `/tunnels…`, `/ports`, `/module` (Burrow on or off) |
-| `addons` | `/addons…`, `/x/<addon>/…` (an addon's own API), `/bridge…`, `/integrations…` |
+| `addons` | `/addons…`, `/x/<addon>/…` (an addon's own API), `/bridge…`, `/integrations…`, `/appstore…` (and an app's `/credentials`, even to read) |
 | `machines` | `/fleet…` (Machine management) |
 | `network` | `/cf…`, `/domains…`, `/dns`, `/relay…`, `/serveo`, `/shield…`, `/ipintel/<ip>` |
 | `system` | anything else: `/update…`, `/themes…`, `/backdrops…`, `/prefs`, `/termix…`, `/notices…`, `/pack`, `/uptime…` |
@@ -86,6 +86,19 @@ WebSockets work the same way.
 | `GET\|POST… /x/<id>/…` | the addon's own API (Burrow Pages, Bulwark…) |
 
 Addons that need root answer `428` with what to send (`password`); a key can supply it like the dashboard does.
+
+### App store (Docker apps)
+| Call | |
+|---|---|
+| `GET /appstore` | the catalog, what's installed (with its state) and whether Docker is ready: `{docker: {ok, why?, fix?}, apps, installed, categories, arch}` |
+| `GET /appstore/<id>` · `GET /appstore/<id>/plan?MEDIA_DIR=…&port=…&sub=…&lan=1&publish=0` | one app; what an install would do (port, compose.yml, warnings, blockers) |
+| `POST /appstore/<id>/install {options}` | returns `{job}`; follow `GET /appstore/jobs/<job id>?since=N` (`POST …/cancel` stops it) |
+| `POST /appstore/<id>/start\|stop\|restart\|update` · `POST /appstore/<id>/uninstall {keepData}` | returns `{job}` |
+| `POST /appstore/<id>/publish {on, sub}` | its tunnel (access "login") on or off, or a new name |
+| `GET /appstore/<id>/status` · `GET /appstore/<id>/logs?lines=N` · `GET /appstore/usage` | containers, recent logs, CPU and memory per app |
+| `GET /appstore/<id>/credentials` | the first sign-in, when the app has one (a generated password comes from its `.env`) |
+
+When Docker isn't there, isn't running or this user may not use it, changes answer `409` with `{ok: false, why, fix}`.
 
 ### Machines (Fleet)
 | Call | |
