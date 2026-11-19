@@ -7,7 +7,7 @@ import { h, toast, ago } from "./common.js";
 
 const TH = { tab: "installed", data: null, discover: null, discovering: false, busy: false, src: "", drag: false, err: "", rerender: () => {} };
 const LEVEL = {
-  stable: ["ok", "Stable"], aged: ["warn", "Proven on another version"], newer: ["warn", "Proven on a newer Aegis"], unproven: ["", "Not proven stable"],
+  stable: ["ok", "Stable"], aged: ["warn", "Proven on another version"], outdated: ["err", "Pages older than this Aegis"], newer: ["warn", "Proven on a newer Aegis"], unproven: ["", "Not proven stable"],
   changed: ["err", "Changed since tested"], failed: ["err", "Failed its own test"], broken: ["err", ".stability damaged"],
 };
 const SAFE = { styles: ["ok", "Styles only"], clean: ["ok", "Code: nothing unusual"], review: ["warn", "Code: worth a look"], danger: ["err", "Code: be careful"] };

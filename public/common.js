@@ -1,11 +1,23 @@
 // Shared by the dashboard pages: API calls, the top bar, small formatters.
 // No inline handlers anywhere (strict CSP): pages wire everything through
 // data-act attributes and delegated listeners.
+//
+// A theme's ext/common.js (Weft API 2, public/core/ext.js) gets this module's kit:
+// it may draw the top bar its own way (V.chrome) and answer API reads first
+// (hooks.api, a router's prefetch). Everything else here stays the dashboard's.
+import { loadExt, applyExt } from "./core/ext.js";
+
+// the views a theme may draw (applyExt swaps them), and the hooks it may set
+export const V = {};
+export const hooks = { api: null };
 
 export const $ = (s, el = document) => el.querySelector(s);
 export const h = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 export async function api(path, opts = {}) {
+  // a theme's router may already be asking for it (a GET it prefetched): that answer
+  const early = hooks.api ? hooks.api(path, opts) : null;
+  if (early) { try { return await early; } catch { /* ask again, below */ } }
   const r = await fetch(path, { ...opts, credentials: "same-origin",
     headers: { "Content-Type": "application/json", "X-Gate": "1", ...(opts.headers || {}) } });
   if (r.status === 401) { location.href = "/__gate/login?next=" + encodeURIComponent(location.pathname + location.hash); throw new Error("Signed out"); }
@@ -39,7 +51,8 @@ export const ICONS = {
 };
 
 // The top bar: show the sections this install has, mark the current one.
-export async function chrome(active) {
+export function chrome(active) { return V.chrome(active); }
+V.chrome = async function chrome(active) {
   document.querySelectorAll("[data-nav]").forEach((a) => {
     if (a.dataset.nav === active) { a.classList.add("on"); a.setAttribute("aria-current", "page"); }
   });
@@ -54,7 +67,7 @@ export async function chrome(active) {
   notices(me);
   dashSwitch(me);
   return me;
-}
+};
 
 // ------------------------------------------------------------- your dashboards
 // With other domains that have a dashboard name, a switcher next to the bell:
@@ -519,3 +532,9 @@ function rootDialog(id, op, body, opts, info0) {
     if (state === "confirm" && op !== "install") submit({ preventDefault() {} });
   });
 }
+
+// ------------------------------------------------------------- the theme's extension
+// Its module runs before any page draws (a page imports this one first). K: the kit.
+const K = { V, hooks, $, h, api, post, toast, setLive, ago, ICONS, chrome, dashSwitch, notices, UPD, AU, updHero, verJump,
+            addonUpdCard, updateAddon, addonUpdClick, runUpdate, freshUpdate, updateBanner, rootChip, rootRun, ROOT_ICON };
+applyExt("common", await loadExt("common"), K);

@@ -3,14 +3,24 @@ import { $, h, api, post, toast, ago, chrome, ICONS, UPD, updHero, verJump, runU
 import { themesBody, wireThemes } from "./themes.js";
 import { devBody, wireDev, refreshDev } from "./devkeys.js";
 import { ssoBody, wireSso } from "./sso.js";
+import { page } from "./core/pages.js";
+import { loadExt, applyExt } from "./core/ext.js";
 
-const app = $("#app");
+let app = $("#app");                 // a theme's router puts a new one in when Settings comes back (P.mount)
+const P = page("settings");
 const S = { me: null, cf: null, termix: null, poll: null, busy: false,
             label: null,          // the dashboard name being typed (kept across repaints)
             renaming: false,      // the rename form for a linked domain is open
             upd: null, log: "aegis-burrow", logs: {}, logErr: {} };
 
-const sec = (id, title, sub, body) => `<section class="card lit panel set" id="${id}">
+// The views a theme may draw its own way (Weft API 2: its ext/settings.js): a section's frame,
+// and the page (its head, the sections in its order and layout). Sections come as data.
+const V = { sec: (...a) => sec0(...a), page: (...a) => page0(...a) };
+const sec = (...a) => V.sec(...a);
+// beforeRender() false: not now (a theme's entrance is playing); afterRender(); land(el): an address
+// points at el (#section); show(id): search picked a section; keydown(e) true: the theme took it
+const hooks = { beforeRender: null, afterRender: null, land: null, show: null, keydown: null, hash: null, mount: [], leave: [] };
+const sec0 = (id, title, sub, body) => `<section class="card lit panel set" id="${id}">
   <div class="set-head"><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ""}</div>${body}</section>`;
 
 // ------------------------------------------------------------------ domain
@@ -688,6 +698,9 @@ function searchOpen() {
   const draw = () => {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
     hits = INDEX.filter(([t, s, k]) => words.every((w) => `${t} ${k} ${s}`.toLowerCase().includes(w)));
+    // a hit on the name first (Termix before "The full pack", which mentions it)
+    const named = (t) => words.every((w) => t.toLowerCase().includes(w));
+    hits = [...hits.filter(([t]) => named(t)), ...hits.filter(([t]) => !named(t))];
     // anything else on the page that says it
     if (words.length) {
       for (const el of document.querySelectorAll("section.set")) {
@@ -707,6 +720,7 @@ function searchOpen() {
     if (extra && extra.startsWith("/")) { location.href = extra; return; }
     if (extra && extra.startsWith("log:")) { S.log = extra.slice(4); render(); loadLog(S.log); }
     if (s === "advanced") { S.advOpen = true; render(); }
+    hooks.show?.(s);
     const el = s === "advanced" ? document.querySelector(".adv-set") : document.getElementById(s);
     if (!el) return;
     el.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -725,7 +739,8 @@ function searchOpen() {
   q.focus();
 }
 const SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
-document.addEventListener("keydown", (e) => {
+P.on(document, "keydown", (e) => {
+  if (hooks.keydown && hooks.keydown(e) === true) return;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
   if ((e.key === "/" && !typing) || (e.key.toLowerCase() === "k" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); searchOpen(); }
 });
@@ -837,27 +852,39 @@ function render() {
   if (focusId && (["label", "odLabel", "odRename", "odZone", "odToken", "nmPrefix", "nmRelay", "pwUser", "pwCur", "pwNew", "pwNew2", "siTitle", "siSub", "siDays", "siTries", "siMins", "frPaste", "frToken", "odSubName", "thSrc"].includes(focusId) || focusId.startsWith("mnt-") || focusId.startsWith("dv"))) return;   // never repaint under typing
   if (document.querySelector(".srch")) return;   // nor under the search box
   if (document.activeElement?.closest?.(".sso-sec") && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;   // nor under a sign-in provider's form
-  app.innerHTML = `
-    <div class="head"><div><h1>Settings</h1><p>${h(me.title || "Aegis")} ${me.version ? `<span class="mono faint">v${h(me.version)}</span>` : ""}</p></div>
-      <div class="spacer"></div><button class="btn srch-btn" data-act="search" title="Search all settings (/ or Ctrl+K)">${SEARCH}<span>Search all settings</span><kbd>/</kbd></button></div>
-    ${sec("signin", "Sign-in", "What the sign-in page says, how long a sign-in lasts, and other ways in: Google, Auth0, any OpenID Connect, OAuth 2.0 or SAML provider.", signinBody() + ssoBody())}
-    ${sec("themes", "Themes", "A new look for the signed-in pages, as Weft themes: from a .zip, a link, or a fork of the Weft repository.", themesBody())}
-    ${sec("updates", "Updates", "New versions of Aegis × Burrow, by hand or by themselves.", updatesBody())}
-    ${sec("changelog", "Changelog", "What changed lately in Aegis × Burrow, Selkies Forge and the Weft Architecture.", changelogBody())}
-    ${sec("modules", "Modules", "What Aegis runs besides the gate.", modulesBody())}
-    ${sec("domain", "Domain", "Where the dashboard and the tunnels live.", domainBody())}
-    ${sec("termix", "Termix", "Optional. A terminal for this machine and your servers, behind the same login.", termixBody())}
-    ${sec("activity", "Activity", "Every sign-in and failed one, Termix sessions and tunnel changes, with where they came from. Also on this machine: <span class=\"mono\">aegis audit</span>.", activityBody())}
-    ${sec("account", "Login", "One login for the dashboard, Termix and every tunnel. A tunnel can also have a password of its own (Burrow → the tunnel → Password).", accountBody())}
-    ${sec("apps", "Connected apps", "Apps on this machine that plugged into the dashboard.", integrationsBody())}
-    ${sec("developer", "Developer", "API keys for your scripts and apps: control everything Aegis × Burrow does, open the apps behind the login, and decide what each key may touch.", devBody())}
-    ${advancedBody()}`;
+  if (hooks.beforeRender && hooks.beforeRender() === false) return;
+  app.innerHTML = V.page(me, sections());
+  hooks.afterRender?.();
   wireForms();
   wireThemes(render);
   wireDev(render);
   wireSso(render);
   landOnHash();
 }
+// Every section, as data: {id, title, sub, body} (body: its HTML now). The page draws them in this order;
+// a theme may arrange them its own way (V.page). Advanced is drawn by the page itself (advancedBody).
+function sections() {
+  const S_ = (id, title, sub, body) => ({ id, title, sub, body });
+  return [
+    S_("signin", "Sign-in", "What the sign-in page says, how long a sign-in lasts, and other ways in: Google, Auth0, any OpenID Connect, OAuth 2.0 or SAML provider.", signinBody() + ssoBody()),
+    S_("themes", "Themes", "A new look for the signed-in pages, as Weft themes: from a .zip, a link, or a fork of the Weft repository.", themesBody()),
+    S_("updates", "Updates", "New versions of Aegis × Burrow, by hand or by themselves.", updatesBody()),
+    S_("changelog", "Changelog", "What changed lately in Aegis × Burrow, Selkies Forge and the Weft Architecture.", changelogBody()),
+    S_("modules", "Modules", "What Aegis runs besides the gate.", modulesBody()),
+    S_("domain", "Domain", "Where the dashboard and the tunnels live.", domainBody()),
+    S_("termix", "Termix", "Optional. A terminal for this machine and your servers, behind the same login.", termixBody()),
+    S_("activity", "Activity", "Every sign-in and failed one, Termix sessions and tunnel changes, with where they came from. Also on this machine: <span class=\"mono\">aegis audit</span>.", activityBody()),
+    S_("account", "Login", "One login for the dashboard, Termix and every tunnel. A tunnel can also have a password of its own (Burrow → the tunnel → Password).", accountBody()),
+    S_("apps", "Connected apps", "Apps on this machine that plugged into the dashboard.", integrationsBody()),
+    S_("developer", "Developer", "API keys for your scripts and apps: control everything Aegis × Burrow does, open the apps behind the login, and decide what each key may touch.", devBody()),
+  ];
+}
+const settingsHead = (me) => `<div class="head"><div><h1>Settings</h1><p>${h(me.title || "Aegis")} ${me.version ? `<span class="mono faint">v${h(me.version)}</span>` : ""}</p></div>
+      <div class="spacer"></div><button class="btn srch-btn" data-act="search" title="Search all settings (/ or Ctrl+K)">${SEARCH}<span>Search all settings</span><kbd>/</kbd></button></div>`;
+function page0(me, list) {
+  return `${settingsHead(me)}${list.map((x) => sec(x.id, x.title, x.sub, x.body)).join("")}${advancedBody()}`;
+}
+
 // #domain-<zone> (the gear in the dashboards menu) or a section: scrolled to once it's on the
 // page (other domains come in a moment later), and a domain's card lights up for a moment
 function landOnHash() {
@@ -865,11 +892,12 @@ function landOnHash() {
   const el = document.getElementById(decodeURIComponent(location.hash.slice(1)));
   if (!el) { if (S.doms || !location.hash.startsWith("#domain-")) S.scrolled = true; return; }     // a domain that isn't there (any more): stay put
   S.scrolled = true;
+  if (hooks.land && hooks.land(el) === true) return;          // a theme showed it its own way
   el.scrollIntoView({ block: el.classList.contains("od-row") ? "center" : "start", behavior: document.readyState === "complete" ? "smooth" : "auto" });
   if (el.classList.contains("od-row")) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 }
 
-addEventListener("hashchange", () => { S.scrolled = false; landOnHash(); });
+P.on(window, "hashchange", () => { S.scrolled = false; hooks.hash?.(location.hash); landOnHash(); });
 
 function wireForms() {
   const lf = $("#linkForm"), rf = $("#renameForm");
@@ -1103,6 +1131,7 @@ function activityBody() {
 }
 
 async function load() {
+  if (!P.alive()) return;
   try {
     // everything at once: one round trip, not seven (each one is slow from a phone, through a relay)
     const soft = (path, dflt = null) => api(path).catch(() => dflt);
@@ -1130,6 +1159,7 @@ async function load() {
   }
   const waiting = (S.cf?.login && S.cf.login.waiting) || (S.doms?.login && S.doms.login.waiting) || (S.termix?.job && S.termix.job.state === "running") || vpsWaiting;
   S.poll = setTimeout(load, waiting ? 2000 : 8000);
+  P.ready();
 }
 
 async function checkUpdates(force) {
@@ -1139,7 +1169,7 @@ async function checkUpdates(force) {
   S.checking = false; render();
 }
 
-document.addEventListener("click", async (e) => {
+P.on(document, "click", async (e) => {
   const el = e.target.closest("[data-act]");
   if (!el) return;
   const act = el.dataset.act;
@@ -1338,5 +1368,19 @@ document.addEventListener("click", async (e) => {
   } catch (ex) { toast(ex.message); load(); }
 });
 
+// ------------------------------------------------------------------ the theme's extension, then off we go
+const K = { V, S, hooks, P, get app() { return app; }, $, h, api, post, toast, ago, chrome, ICONS, render, load, sections, settingsHead,
+            page0, sec0, advancedBody, signinBody, accountBody, domainBody, termixBody, integrationsBody, modulesBody, updatesBody,
+            changelogBody, activityBody, themesBody, devBody, ssoBody, searchOpen, landOnHash, SEARCH, INDEX };
+applyExt("settings", await loadExt("settings"), K);
+
+// a theme's router brings Settings back: the new #app, the same state
+P.onLeave(() => { clearTimeout(S.poll); clearInterval(S.wkPoll); for (const f of hooks.leave) f(); });
+P.mount(() => {
+  app = $("#app"); S.scrolled = false;
+  for (const f of hooks.mount) f();
+  chrome("settings");
+  render(); load();
+});
 chrome("settings");
 load();

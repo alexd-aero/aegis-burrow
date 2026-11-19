@@ -42,7 +42,8 @@ test("the manifest: required fields, previews, api, paths", () => {
   assert.ok(T.readManifest(manifest()).m);
   const errs = (o) => T.readManifest(manifest(o)).errors.join(" | ");
   assert.match(errs({ previews: [] }), /needs a preview/);
-  assert.match(errs({ api: 2 }), /theme API 2.*Update Aegis/);
+  assert.match(errs({ api: 3 }), /theme API 3.*Update Aegis/);
+  assert.equal(errs({ api: 2 }), "", "API 2 (extensions) is spoken here");
   assert.match(errs({ kind: "addon" }), /"kind" must be "theme"/);
   assert.match(errs({ id: "No Caps" }), /"id"/);
   assert.match(errs({ version: "v1" }), /"version"/);
@@ -97,6 +98,45 @@ test("inspect → report → confirm → apply; served only for what a theme may
   // a fresh host reads the same state back
   const H2 = new T.Themes({ dir: H.dir, version: "2.45.0" });
   assert.equal(H2.active.id, "night");
+});
+
+test("API 2: ext/<page>.js modules draw some of a page's views; served, scanned, listed for the pages", async () => {
+  const H = host();
+  const ext = { "theme/ext/tunnels.js": 'import { glow } from "./fx.js";\nexport function extend(K) { return { card: (t) => glow(K.h(t.name)) }; }\n',
+                "theme/ext/common.js": "export function extend(K) { K.hooks.api = null; return {}; }\n",
+                "theme/ext/fx.js": "export const glow = (x) => `<b>${x}</b>`;\n", "theme/ext/Bad.js": "x" };
+  const r = await H.inspect({ buffer: zip(files(ext, { api: 2 })), filename: "night.zip" });
+  assert.equal(r.ok, true, r.errors.join(", "));
+  assert.deepEqual(r.files.extends, ["common", "tunnels"], "the pages it extends, in the order they load");
+  assert.ok(r.files.ignored.some((f) => f.path === "ext/Bad.js"), "names are lowercase: anything else isn't served");
+  assert.ok(r.safety.findings.some((f) => /Burrow/.test(f.what)), "extending Burrow is said, like replacing it");
+  H.apply(r.token, { confirm: true });
+  assert.match(H.file("ext/tunnels.js").buf.toString(), /extend/);
+  assert.ok(H.file("ext/fx.js"), "a module the extensions share");
+  const info = H.activeInfo();
+  assert.deepEqual(info.extends, ["common", "tunnels"]);
+  assert.equal(info.api, 2);
+
+  // an API 1 theme's ext/ isn't an extension: it's left out, and said why
+  const r1 = await H.inspect({ buffer: zip(files(ext)), filename: "night.zip" });
+  assert.deepEqual(r1.files.extends, []);
+  assert.ok(r1.files.ignored.some((f) => f.path === "ext/tunnels.js" && /API 2/.test(f.why)));
+
+  // a broken extension doesn't parse: the report says so before anything applies
+  const r2 = await H.inspect({ buffer: zip(files({ "theme/ext/home.js": "export function extend( {" }, { api: 2 })), filename: "night.zip" });
+  assert.equal(r2.ok, false);
+  assert.match(r2.errors.join(" "), /ext\/home\.js doesn't parse/);
+});
+
+test("a theme with copies of whole pages is out of date on a newer minor version; extensions aren't", () => {
+  const sorted = (rels) => ({ replaces: rels.map((rel) => ({ rel })) });
+  const aged = { level: "aged", title: "x", lines: [], tested: "2.50.2" };
+  const o = T.stabilityFor(aged, sorted(["ui.css", "tunnels.js"]), "2.51.0");
+  assert.equal(o.level, "outdated");
+  assert.deepEqual(o.copies, ["tunnels.js"]);
+  assert.match(o.title, /2\.50\.2.*2\.51\.0/);
+  assert.equal(T.stabilityFor(aged, sorted(["ui.css", "logos/aegis.svg"]), "2.51.0").level, "aged", "styles only: still most likely fine");
+  assert.equal(T.stabilityFor({ ...aged, level: "stable" }, sorted(["tunnels.js"]), "2.50.3").level, "stable", "the same minor version");
 });
 
 test("the safety scan: styles only, what replaced pages handle, and code a theme shouldn't have", async () => {

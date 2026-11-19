@@ -4,9 +4,21 @@
 // Saved in data/state.json (home).
 import { $, h, api, post, toast, ICONS, updateBanner, freshUpdate, notices, dashSwitch, AU, addonUpdCard, addonUpdClick } from "./common.js";
 import { askWhere } from "./fleet.js";
+import { page } from "./core/pages.js";
+import { loadExt, applyExt } from "./core/ext.js";
 
-const opts = $("#opts"), extra = $("#extra");
+let opts = $("#opts"), extra = $("#extra");          // a theme's router puts new ones in when Home comes back (P.mount)
+const P = page("home");
 const S = { me: null, draft: null, termixJob: false };
+// The views a theme may draw its own way (Weft API 2: its ext/home.js): a tile, the tiles, the greeting,
+// where banners go, Customize's background field. hooks.afterRender(me) runs after every paint.
+const V = { tile: (...a) => tile0(...a), tiles: (list) => list.map((t) => tile(t)).join(""), greet: (text) => { $("#greet").textContent = text; },
+            anchor: () => opts, tileSize: () => [250, 330], bgField: (d) => `<div class="field"><span>Background</span>${segOf("background", d.background, [["grid", "Grid"], ["glow", "Glow"], ["plain", "Plain"]])}</div>` };
+const tile = (...a) => V.tile(...a);
+const hooks = { afterRender: null, mount: [], leave: [] };
+const segOf = (name, val, choices) => `<div class="seg" data-seg="${name}">${choices.map(([v, l]) =>
+    `<button type="button" data-v="${v}" class="${String(val) === String(v) ? "on" : ""}">${l}</button>`).join("")}</div>`;
+
 
 const GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>';
 const LINK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
@@ -21,7 +33,8 @@ function available(me) {
   const out = [];
   if (me.termix) out.push({ id: "termix", href: "/__gate/open/termix", img: "/__gate/logos/termix.svg", title: "Termix", text: "SSH terminals, files and hosts.", foot: location.host });
   if (me.modules.burrow) out.push({ id: "burrow", href: "/__gate/tunnels", img: "/__gate/logos/burrow.svg", title: "Burrow",
-    text: "Publish a port on its own address, with live traffic and clients.", foot: me.domain ? `tunnel-PORT-${me.domain.mainHost}` : "trycloudflare.com" });
+    text: "Publish a port on its own address, with live traffic and clients.",
+    foot: !me.domain ? "trycloudflare.com" : /^NAME\./.test(me.pattern || "") ? me.pattern.replace(/^NAME\./, "name.") : `tunnel-PORT-${me.domain.mainHost}` });
   for (const i of me.integrations) {
     out.push(i.full
       ? { id: "app:" + i.id, app: i.kind, href: `/__gate/tunnels#/i/${encodeURIComponent(i.id)}`, img: i.logo, title: i.name, text: "Desktops, their links and tunnels, start and stop.", foot: i.version ? `v${i.version}` : "connected" }
@@ -53,7 +66,7 @@ function iconOf(t) {
   return `<span class="ico" aria-hidden="true">${t.link ? LINK : ICONS.tunnel}</span>`;
 }
 
-function tile(t) {
+function tile0(t) {
   return `<a href="${h(t.href)}" class="card lit opt${t.wait ? " wait" : ""}"${t.app ? ` data-app="${h(t.app)}"` : ""}${t.ext ? ' target="_blank" rel="noopener"' : ""}>
     ${iconOf(t)}
     <div><h2>${h(t.title)}</h2>${t.text ? `<p>${h(t.text)}</p>` : ""}</div>
@@ -87,7 +100,7 @@ function addonUpdates(me) {
   if (!el) {
     el = document.createElement("div");
     el.className = "home-upds";
-    opts.before(el);
+    V.anchor().before(el);
     el.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (b) addonUpdClick(b, paintUpds, async () => { try { S.me = await api("/__gate/api/me"); } catch { /* restarting */ } }); });
   }
   paintUpds();
@@ -107,26 +120,27 @@ const colsOf = (home) => home.cols ?? (home.columns === 3 ? 3 : "auto");
 function fitTiles() {
   const inner = document.querySelector(".home-in"), n = opts.querySelectorAll(".opt").length;
   if (!opts.classList.contains("auto") || !n) { inner.style.maxWidth = ""; opts.style.removeProperty("--cols"); return; }
-  const GAP = 14, MIN = 250, MAX = 330, room = Math.min(innerWidth - (innerWidth > 900 ? 80 : 32), 1560);
+  const GAP = 14, [MIN, MAX] = V.tileSize(), room = Math.min(innerWidth - (innerWidth > 900 ? 80 : 32), 1560);
   let cols = Math.max(1, Math.min(n, Math.floor((room + GAP) / (MIN + GAP))));
   cols = Math.ceil(n / Math.ceil(n / cols));
   opts.style.setProperty("--cols", cols);
   inner.style.maxWidth = Math.max(700, Math.min(room, cols * MAX + (cols - 1) * GAP)) + "px";
 }
-addEventListener("resize", fitTiles);
+P.on(window, "resize", fitTiles);
 
 async function render() {
+  if (!P.alive()) return;
   let me;
   try { me = S.me = await api("/__gate/api/me"); } catch (e) { opts.innerHTML = `<p class="muted">${h(e.message)}</p>`; return; }
   const home = me.home || {};
-  $("#greet").textContent = home.greeting || "Unlocked";
+  V.greet(home.greeting || "Unlocked");
   $("#tagline").textContent = home.tagline || "Where to?";
   document.body.dataset.bg = home.background || "grid";
-  if (!document.querySelector(".upd-banner")) updateBanner(me, opts);
+  if (!document.querySelector(".upd-banner")) updateBanner(me, V.anchor());
   addonUpdates(me);
   notices(me);
   if (!document.querySelector(".ds")) dashSwitch(me);
-  if (!S.freshAsked) { S.freshAsked = true; freshUpdate(me, opts); }
+  if (!S.freshAsked) { S.freshAsked = true; freshUpdate(me, V.anchor()); }
   // the same fresh look the Burrow page takes (anything not checked in 15 minutes),
   // so an addon update shows here without going there first
   if (!S.addonsAsked) {
@@ -134,7 +148,7 @@ async function render() {
     api("/__gate/api/addons/updates?fresh=1").then((r) => { if (!Object.keys(AU.job).length) { AU.list = r.updates || []; paintUpds(); } }).catch(() => {});
   }
   const tiles = arranged(me, home).filter((t) => !t.hidden);
-  opts.innerHTML = tiles.length ? tiles.map(tile).join("")
+  opts.innerHTML = tiles.length ? V.tiles(tiles)
     : `<div class="card lit empty-home"><p>Every tile is hidden. Use ${GEAR} to bring some back.</p></div>`;
   const cols = colsOf(home);
   opts.classList.toggle("three", cols === 3);
@@ -166,6 +180,8 @@ async function render() {
     }
   }
   extra.innerHTML = html;
+  hooks.afterRender?.(me);
+  P.ready();
 }
 
 // ------------------------------------------------------------------ customize
@@ -199,8 +215,7 @@ function panel() {
       </div>
     </div>`;
   };
-  const seg = (name, val, choices) => `<div class="seg" data-seg="${name}">${choices.map(([v, l]) =>
-    `<button type="button" data-v="${v}" class="${String(val) === String(v) ? "on" : ""}">${l}</button>`).join("")}</div>`;
+  const seg = segOf;
   return `<div class="cz-head"><span class="cz-gear">${GEAR}</span><div><h2>Customize the dashboard</h2><p>Only you see this. Saved for everyone who signs in here.</p></div></div>
     <div class="row flexwrap">
       <label class="field grow"><span>Greeting</span><input class="input" id="czGreet" value="${h(d.greeting)}" placeholder="Unlocked" maxlength="60"></label>
@@ -208,7 +223,7 @@ function panel() {
     </div>
     <div class="cz-opts">
       <div class="field"><span>Columns</span>${seg("cols", d.cols, [["auto", "Fit screen"], [2, "Two"], [3, "Three"]])}</div>
-      <div class="field"><span>Background</span>${seg("background", d.background, [["grid", "Grid"], ["glow", "Glow"], ["plain", "Plain"]])}</div>
+      ${V.bgField(d)}
       <label class="row cz-check"><span class="switch"><input type="checkbox" id="czBanners" ${d.showBanners ? "checked" : ""}><i></i></span><span>Suggestions under the tiles</span></label>
     </div>
     <div class="cz-k">Tiles <span class="faint">order, names, what shows</span></div>
@@ -261,12 +276,12 @@ async function save() {
   if (bad) { toast(`"${bad.title}" needs an address (https://… or /path)`); return; }
   const home = { greeting: d.greeting, tagline: d.tagline, cols: d.cols, background: d.background, showBanners: d.showBanners,
                  order: d.tiles.map((t) => t.id), hidden: d.tiles.filter((t) => t.hidden).map((t) => t.id), titles, texts, links: d.links };
-  try { await post("/__gate/api/prefs", { home }); closePanel(); toast("Dashboard saved"); render(); }
+  try { await post("/__gate/api/prefs", { home }); if (S.me) S.me.home = { ...(S.me.home || {}), ...home }; closePanel(); toast("Dashboard saved"); render(); }
   catch (e) { toast(e.message); }
 }
 
-document.addEventListener("input", (e) => { if (e.target.closest(".cz")) readInputs(); });
-document.addEventListener("click", async (e) => {
+P.on(document, "input", (e) => { if (e.target.closest(".cz")) readInputs(); });
+P.on(document, "click", async (e) => {
   const seg = e.target.closest("[data-seg] button");
   if (seg && S.draft) { const k = seg.parentElement.dataset.seg; S.draft[k] = k === "cols" && seg.dataset.v !== "auto" ? Number(seg.dataset.v) : seg.dataset.v; repaint(); return; }
   const cz = e.target.closest("[data-cz]");
@@ -274,6 +289,7 @@ document.addEventListener("click", async (e) => {
     readInputs();
     const d = S.draft, i = Number(cz.closest(".cz-row")?.dataset.i);
     const act = cz.dataset.cz;
+    if (act === "bg") { window.WeftHost?.pickBackground?.(); return; }      // the core host's picture picker
     if (act === "up" && i > 0) [d.tiles[i - 1], d.tiles[i]] = [d.tiles[i], d.tiles[i - 1]];
     else if (act === "down" && i < d.tiles.length - 1) [d.tiles[i + 1], d.tiles[i]] = [d.tiles[i], d.tiles[i + 1]];
     else if (act === "hide") d.tiles[i].hidden = !d.tiles[i].hidden;
@@ -301,7 +317,7 @@ document.addEventListener("click", async (e) => {
   } catch (ex) { toast(ex.message); el.disabled = false; }
 });
 // A tile for an app that also runs on a linked machine asks which one first.
-document.addEventListener("click", (e) => {
+P.on(document, "click", (e) => {
   const a = e.target.closest("a.opt[data-app]");
   if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
   const href = a.getAttribute("href");
@@ -310,8 +326,20 @@ document.addEventListener("click", (e) => {
   });
   if (asked) e.preventDefault();
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.scrim) closePanel(); });
+P.on(document, "keydown", (e) => { if (e.key === "Escape" && S.scrim) closePanel(); });
 
+// ------------------------------------------------------------------ the theme's extension, then off we go
+const K = { V, S, hooks, P, get opts() { return opts; }, get extra() { return extra; }, $, h, api, post, toast, ICONS, render, tile0, available, arranged,
+            iconOf, colsOf, fitTiles, openPanel, closePanel, repaint, segOf, AU, addonUpdCard, addonUpdClick, updateBanner, freshUpdate, notices, dashSwitch, askWhere };
+applyExt("home", await loadExt("home"), K);
+
+// a theme's router brings Home back: its new elements, painted fresh
+P.onLeave(() => { clearTimeout(S.again); closePanel(); for (const f of hooks.leave) f(); });
+P.mount(() => {
+  opts = $("#opts"); extra = $("#extra"); S.freshAsked = false;
+  for (const f of hooks.mount) f();
+  render();
+});
 render().then(() => {
   // Settings → Customize the home page lands here
   if (new URLSearchParams(location.search).has("customize")) { history.replaceState(null, "", "/"); openPanel(); }

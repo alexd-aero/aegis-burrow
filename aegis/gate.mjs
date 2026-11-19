@@ -240,7 +240,7 @@ const FILES = {};
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 for (const f of ["login.html", "setup.html", "unlock.html", "home.html", "tunnels.html", "settings.html", "welcome.html",
                  "login.js", "common.js", "home.js", "tunnels.js", "settings.js", "welcome.js", "distros.js", "fleet.js", "themes.js", "devkeys.js", "sso.js", "ui.css", "login.css",
-                 "core/host.js", "core/host.css",
+                 "core/host.js", "core/host.css", "core/pages.js", "core/ext.js",
                  "logos/aegis.svg", "logos/aegis-burrow.svg", "logos/burrow.svg", "logos/termix.svg", "logos/forge.svg", "logos/weft.svg", "logos/burrow-pages.svg", "logos/bulwark.svg"]) {
   FILES[f] = readFileSync(join(PUBLIC, f));
 }
@@ -282,13 +282,22 @@ function hostConfig(req, preview = null) {
   const info = preview ? previewInfo(preview) : themes.activeInfo(off);
   const pick = info?.background || null;
   const media = pick && pick.startsWith("img:") ? backdrops.list().find((b) => b.id === pick.slice(4)) || null : null;
-  return { v: VERSION, api: 1, off, preview: preview || null, theme: info, background: pick && (!pick.startsWith("img:") || media) ? pick : (info?.backgrounds?.default ? `theme:${info.backgrounds.default}` : null), media };
+  return { v: VERSION, api: 2, off, preview: preview || null, theme: info, background: pick && (!pick.startsWith("img:") || media) ? pick : (info?.backgrounds?.default ? `theme:${info.backgrounds.default}` : null), media,
+           ext: extUrls(info, preview) };
+}
+// API 2: the theme's ext/<page>.js modules (public/core/ext.js loads them), at the
+// address their own imports (./common.js) come out at, so a module loads once
+function extUrls(info, preview) {
+  if (!info?.extends?.length) return null;
+  const base = preview ? `/__gate/theme-preview/${preview}/ext/` : "/__gate/theme/ext/";
+  return Object.fromEntries(info.extends.map((p) => [p, `${base}${p}.js?v=${VERSION}-${info.tag}`]));
 }
 function previewInfo(token) {
   const p = token.startsWith("i-") ? themes.readPackage(token.slice(2)) : themes.readPackage(token, true);
   if (!p) return null;
   return { id: p.id, name: p.m.name, version: p.m.version, accent: p.m.accent, tag: p.tag, previews: [], onboarding: [], welcome: false,
-           backgrounds: p.m.backgrounds ? { ...p.m.backgrounds, recommended: [] } : null, background: p.m.backgrounds?.default ? `theme:${p.m.backgrounds.default}` : null };
+           backgrounds: p.m.backgrounds ? { ...p.m.backgrounds, recommended: [] } : null, background: p.m.backgrounds?.default ? `theme:${p.m.backgrounds.default}` : null,
+           extends: p.sorted.extends, api: p.m.api };
 }
 function injectHost(html, req, preview) {
   const cfg = JSON.stringify(hostConfig(req, preview)).replace(/</g, "\\u003c");
@@ -1429,8 +1438,11 @@ async function handleGate(req, res, path, url, host, isMain) {
     return send(res, 302, "", { Location: "/__gate/settings#themes", "Set-Cookie": `aegis-theme=${path.endsWith("off") ? "off" : ""}; ${cookieAttrs(req, path.endsWith("off") ? 30 * 86400 : 0)}` });
   }
   if (path.startsWith("/__gate/theme/")) {
-    const t = themes.file(decodeURIComponent(path.slice("/__gate/theme/".length)), { off: themeOff(req) });
+    const rel = decodeURIComponent(path.slice("/__gate/theme/".length));
+    const t = themes.file(rel, { off: themeOff(req) });
     if (!t) return send(res, 404, "");
+    // an extension's imports of its siblings carry the same version as the page's link to it
+    if (rel.startsWith("ext/")) return send(res, 200, themed(t.buf, ".js", t.tag), { "Content-Type": t.type, "Cache-Control": "private, max-age=3600" });
     return send(res, 200, t.buf, { "Content-Type": t.type, "Cache-Control": "private, max-age=3600", ...(t.svg ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } : {}) });
   }
   const tf = /^\/__gate\/theme-file\/([a-z0-9][a-z0-9-]{1,39})\/(.+)$/.exec(path);

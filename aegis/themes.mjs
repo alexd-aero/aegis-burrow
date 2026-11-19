@@ -34,7 +34,10 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, re
 import { extname, join, relative, sep } from "node:path";
 import { isArchive, unpack, ArchiveError } from "../burrow/archive.mjs";
 
-export const API = 1;                        // the theme API this host speaks (manifest "api")
+export const API = 2;                        // the newest theme API this host speaks (manifest "api"; 1 still works)
+// API 2 adds extensions: ext/<page>.js modules that draw some of a page's views
+// (public/core/ext.js) instead of replacing its whole script.
+export const EXT_PAGES = ["common", "home", "tunnels", "settings"];
 export const MANIFEST = ".theme";
 export const STABILITY = ".stability";
 export const WEFT_REPO = "alexd-aero/weft";  // Discover: its forks with a .theme, and its examples/themes
@@ -93,7 +96,7 @@ export function readManifest(text, { pkg = null } = {}) {
   if (!ID.test(raw.id || "")) errors.push(`"id" must look like my-theme: 2-40 lowercase letters, digits and dashes.`);
   const name = str(raw.name, 60); if (!name) errors.push(`"name" is required (60 characters at most).`);
   const version = str(raw.version, 30); if (!/^\d+\.\d+\.\d+([.+-][0-9A-Za-z.-]+)?$/.test(version)) errors.push(`"version" must be a version like 1.0.0.`);
-  if (raw.api !== API) errors.push(raw.api > API ? `It is made for theme API ${raw.api}; this Aegis speaks ${API}. Update Aegis first.` : `"api" must be ${API}.`);
+  if (![1, 2].includes(raw.api)) errors.push(raw.api > API ? `It is made for theme API ${raw.api}; this Aegis speaks ${API}. Update Aegis first.` : `"api" must be 1 or ${API}.`);
   const root = raw.root == null || raw.root === "" || raw.root === "./" ? "." : raw.root;
   if (!okPath(root) && root !== ".") errors.push(`"root" must be a folder inside the package.`);
   const homepage = typeof raw.homepage === "string" && /^https?:\/\/\S+$/.test(raw.homepage) ? raw.homepage : null;
@@ -125,7 +128,7 @@ export function readManifest(text, { pkg = null } = {}) {
   })).filter((s) => s.title);
   if (Array.isArray(raw.onboarding) && raw.onboarding.length !== onboarding.length) warnings.push("Some onboarding steps were left out (each needs a title; buttons link inside the dashboard or to https).");
   const m = errors.length ? null : {
-    weft: 1, kind: "theme", id: raw.id, name, version, api: API, root: root === "." ? "" : root.replace(/\/+$/, ""),
+    weft: 1, kind: "theme", id: raw.id, name, version, api: raw.api, root: root === "." ? "" : root.replace(/\/+$/, ""),
     description: str(raw.description, 600), author: str(raw.author, 80), license: str(raw.license, 40), homepage, accent,
     requires: requires ? { burrow: requires } : null, previews, backgrounds, onboarding,
   };
@@ -166,20 +169,27 @@ export function listFiles(pkg) {
 // What the theme's root holds, sorted into what the dashboard will use.
 export function sortFiles(m, files) {
   const root = m.root ? m.root + "/" : "";
-  const replaces = [], adds = [], assets = [], ignored = [];
+  const replaces = [], adds = [], assets = [], exts = [], ignored = [];
   for (const f of files) {
     if (!f.path.startsWith(root) || f.path === MANIFEST || f.path === STABILITY) continue;
     const rel = f.path.slice(root.length);
     if (PROTECTED.has(rel)) { ignored.push({ ...f, rel, why: "a sign-in page: themes never replace those" }); continue; }
     if (REPLACEABLE.has(rel) || LOGO.test(rel)) { replaces.push({ ...f, rel }); continue; }
+    // API 2: ext/<page>.js draws some of that page's views, ext/<other>.js is a module they share
+    if (/^ext\/[a-z0-9][a-z0-9-]{0,39}\.js$/.test(rel)) {
+      if ((m?.api || 1) >= 2) exts.push({ ...f, rel }); else ignored.push({ ...f, rel, why: "ext/ modules need theme API 2 (\"api\": 2)" });
+      continue;
+    }
     if (rel === "theme.css") { adds.push({ ...f, rel }); continue; }          // layered on top of ui.css: the easy way to restyle
     if (rel.startsWith("assets/") && TYPES[extname(rel).toLowerCase()]) { assets.push({ ...f, rel }); continue; }
     if (rel.split("/").length === 1 && /^(readme|license|changelog)(\.\w+)?$/i.test(rel)) continue;
     if (!rel.startsWith("previews/")) ignored.push({ ...f, rel, why: TYPES[extname(rel).toLowerCase()] ? "not something a theme replaces (extra files go in assets/)" : "a file type themes can't serve" });
   }
-  const pages = PAGES.filter((p) => replaces.some((f) => f.rel === `${p}.html` || f.rel === `${p}.js`));
-  const code = replaces.concat(assets).filter((f) => /\.(m?js|html)$/.test(f.rel));
-  return { replaces, adds, assets, ignored, pages, stylesOnly: !code.length, layered: adds.length > 0 };
+  const pages = PAGES.filter((p) => replaces.some((f) => f.rel === `${p}.html` || f.rel === `${p}.js`) || exts.some((f) => f.rel === `ext/${p}.js`));
+  const code = replaces.concat(assets, exts).filter((f) => /\.(m?js|html)$/.test(f.rel));
+  // the pages it extends (ext/home.js…), the way a page asks for its module
+  const extends_ = EXT_PAGES.filter((p) => exts.some((f) => f.rel === `ext/${p}.js`));
+  return { replaces, adds, assets, exts, extends: extends_, ignored, pages, stylesOnly: !code.length, layered: adds.length > 0 };
 }
 
 // ---------------------------------------------------------------- the safety scan
@@ -200,7 +210,7 @@ export function safetyScan(pkg, m, sorted) {
   if (sorted.stylesOnly) add("info", "Styles only: it can't run any code", "", "");
   if (sorted.pages.includes("settings")) add("warn", "It draws your Settings page, so it handles your password, domain and update forms", "settings", "");
   if (sorted.pages.includes("tunnels")) add("warn", "It draws Burrow, so it handles tunnel passwords and can delete tunnels", "tunnels", "");
-  for (const f of [...sorted.replaces, ...sorted.adds, ...sorted.assets]) {
+  for (const f of [...sorted.replaces, ...sorted.adds, ...sorted.assets, ...(sorted.exts || [])]) {
     if (!/\.(m?js|html|css|svg)$/i.test(f.rel)) continue;
     const text = readFileSync(join(pkg, f.path), "utf8");
     const lineOf = (i) => text.slice(0, i).split("\n").length;
@@ -232,11 +242,13 @@ export function safetyScan(pkg, m, sorted) {
     for (const [re, what] of SENSITIVE) {
       const at = find(re);
       if (!at) continue;
-      const page = PAGES.find((p) => f.rel === `${p}.js`);
+      const rel = f.rel.replace(/^ext\//, "");            // an extension of a page touches what that page does
+      const page = PAGES.find((p) => rel === `${p}.js`);
       const expected = (page === "settings" && /password|domain|update|termix|devices|pack|themes|backgrounds/i.test(what)) || (page === "tunnels" && /addons|machines/i.test(what))
-        || (f.rel === "common.js" && /addons|update|backgrounds/i.test(what)) || (f.rel === "fleet.js" && /machines|addons/i.test(what)) || (f.rel === "themes.js" && /themes|backgrounds/i.test(what))
-        || (f.rel === "home.js" && /termix|addons|backgrounds/i.test(what)) || (f.rel === "welcome.js" && /termix|addons|pack|domain/i.test(what));
-      add(expected ? "info" : "warn", expected ? `${what[0].toUpperCase()}${what.slice(1)}, as the page it replaces does` : `${what[0].toUpperCase()}${what.slice(1)} (the page it replaces doesn't need to)`, f.rel, ln(at));
+        || (rel === "common.js" && /addons|update|backgrounds/i.test(what)) || (rel === "fleet.js" && /machines|addons/i.test(what)) || (rel === "themes.js" && /themes|backgrounds/i.test(what))
+        || (rel === "home.js" && /termix|addons|backgrounds/i.test(what)) || (rel === "welcome.js" && /termix|addons|pack|domain/i.test(what));
+      const verb = f.rel.startsWith("ext/") ? "extends" : "replaces";
+      add(expected ? "info" : "warn", expected ? `${what[0].toUpperCase()}${what.slice(1)}, as the page it ${verb} does` : `${what[0].toUpperCase()}${what.slice(1)} (the page it ${verb} doesn't need to)`, f.rel, ln(at));
     }
   }
   const level = out.some((x) => x.level === "danger") ? "danger" : out.some((x) => x.level === "warn") ? "review" : sorted.stylesOnly ? "styles" : "clean";
@@ -313,6 +325,20 @@ export function verifyStability(pkg, m, files, { host = "burrow", version }) {
   return { ...base, level: "aged", title: `Proven on ${tested}; you run ${version}`, lines: ["Most likely fine: the live preview shows how it does on this version.", ...lines] };
 }
 
+// A theme that replaces whole page scripts (API 1 style: tunnels.js, settings.js…) carries
+// copies of the pages as they were on the Aegis it was made on. On a newer minor version
+// those copies miss what's new in the pages, so "proven on another version" is not
+// "most likely fine" for it: it's out of date until the theme is updated. Extensions
+// (API 2, ext/<page>.js) don't have this problem: the page's logic stays Aegis's own.
+export const PAGE_SCRIPTS = new Set(["common.js", "home.js", "tunnels.js", "settings.js", "welcome.js", "fleet.js", "themes.js"]);
+export function stabilityFor(stab, sorted, version) {
+  const copies = (sorted?.replaces || []).filter((f) => PAGE_SCRIPTS.has(f.rel)).map((f) => f.rel);
+  if (stab.level !== "aged" || !copies.length || !stab.tested) return { ...stab, copies };
+  return { ...stab, copies, level: "outdated", title: `Its pages are Aegis ${stab.tested}'s; you run ${version}`,
+           lines: [`It replaces whole page scripts (${copies.join(", ")}), copies of how they were on ${stab.tested}. What's new in those pages since isn't there until the theme is updated.`,
+                   "Use the default look meanwhile if something is missing. Themes that extend pages (theme API 2) keep working as Aegis changes.", ...stab.lines] };
+}
+
 // ---------------------------------------------------------------- finding .theme
 // Unpack what arrived, then look for .theme; archives inside it are unpacked
 // in place (up to LIMITS.depth deep) until one turns up. -> [package folder]
@@ -380,7 +406,7 @@ export class Themes {
     if (!m) return null;
     const files = listFiles(pkg), sorted = sortFiles(m, files);
     const tag = sha(files.map((f) => `${f.path}:${f.size}:${statSync(join(pkg, f.path)).mtimeMs}`).join("|")).slice(0, 10);
-    const p = { id: m.id, pkg, root: m.root ? join(pkg, m.root) : pkg, m, files, sorted, tag, by: new Map(sorted.replaces.concat(sorted.adds, sorted.assets).map((f) => [f.rel, f])) };
+    const p = { id: m.id, pkg, root: m.root ? join(pkg, m.root) : pkg, m, files, sorted, tag, by: new Map(sorted.replaces.concat(sorted.adds, sorted.assets, sorted.exts).map((f) => [f.rel, f])) };
     this.cache.set(key, p);
     return p;
   }
@@ -450,8 +476,8 @@ export class Themes {
     let files, sorted;
     try { files = listFiles(pkg); sorted = sortFiles(m, files); } catch (e) { return { ok: false, errors: [e.message], warnings, source: meta.source }; }
     if (m.requires?.burrow && !satisfies(this.version, m.requires.burrow)) errors.push(`It needs Aegis × Burrow ${m.requires.burrow}; this is ${this.version}.`);
-    if (!sorted.replaces.length && !sorted.adds.length) errors.push("It doesn't change anything the dashboard draws (theme.css, ui.css, a page or a script).");
-    const syntax = syntaxCheck(pkg, [...sorted.replaces, ...sorted.assets]);
+    if (!sorted.replaces.length && !sorted.adds.length && !sorted.exts.length) errors.push("It doesn't change anything the dashboard draws (theme.css, ui.css, a page or a script).");
+    const syntax = syntaxCheck(pkg, [...sorted.replaces, ...sorted.assets, ...sorted.exts]);
     for (const b of syntax.bad) errors.push(`${b.file} doesn't parse: ${b.error}`);
     const safety = safetyScan(pkg, m, sorted);
     const stability = verifyStability(pkg, m, files, { version: this.version });
@@ -459,7 +485,7 @@ export class Themes {
     const url = (p) => `/__gate/api/themes/staged/${token}/file/${p.split("/").map(encodeURIComponent).join("/")}`;
     return {
       ok: !errors.length, errors, warnings, source: meta.source, manifest: { ...m, previews: m.previews.map((p) => ({ ...p, url: url(p.file) })) },
-      files: { count: files.length, bytes: files.reduce((a, f) => a + f.size, 0), replaces: sorted.replaces.map((f) => f.rel), layered: sorted.layered, assets: sorted.assets.length,
+      files: { count: files.length, bytes: files.reduce((a, f) => a + f.size, 0), replaces: sorted.replaces.map((f) => f.rel), extends: sorted.extends, layered: sorted.layered, assets: sorted.assets.length,
                ignored: sorted.ignored.map((f) => ({ path: f.rel, why: f.why })), pages: sorted.pages, stylesOnly: sorted.stylesOnly },
       syntax: { scripts: syntax.scripts, bad: syntax.bad }, safety, stability,
       installed: installed ? { version: installed.version, newer: verCmp(m.version, installed.version) } : null,
@@ -525,7 +551,7 @@ export class Themes {
     const list = Object.values(this.state.themes).map((t) => {
       const p = this.readPackage(t.id);
       const files = p ? p.files : [];
-      const stab = p ? verifyStability(p.pkg, p.m, files, { version: this.version }) : { level: "broken", title: "Can't be read" };
+      const stab = p ? stabilityFor(verifyStability(p.pkg, p.m, files, { version: this.version }), p.sorted, this.version) : { level: "broken", title: "Can't be read" };
       return { ...t, active: this.state.active === t.id, description: p?.m.description || "", author: p?.m.author || "", homepage: p?.m.homepage || null,
                accent: p?.m.accent || null, previews: (p?.m.previews || []).map((x) => ({ ...x, url: `/__gate/theme-file/${t.id}/${x.file}` })),
                pages: p?.sorted.pages || [], stylesOnly: !!p?.sorted.stylesOnly, stabilityNow: { level: stab.level, title: stab.title, lines: stab.lines },
@@ -563,7 +589,18 @@ export class Themes {
              backgrounds: p.m.backgrounds ? { ...p.m.backgrounds, recommended: p.m.backgrounds.recommended.map((r) => ({ ...r, preview: u(r.preview) })) } : null,
              onboarding: p.m.onboarding.map((s) => ({ ...s, image: u(s.image) })),
              welcome: !!this.state.onboard[p.id] && this.state.onboard[p.id] !== "done",
-             background: this.state.backgrounds[p.id] || (p.m.backgrounds?.default ? `theme:${p.m.backgrounds.default}` : null) };
+             background: this.state.backgrounds[p.id] || (p.m.backgrounds?.default ? `theme:${p.m.backgrounds.default}` : null),
+             extends: p.sorted.extends, api: p.m.api, outdated: this.outdated(p) };
+  }
+  // the active theme's pages are older than this Aegis: {made, now, copies} for the host's bar, or null
+  // (worked out once per build of the theme: every page load asks)
+  outdated(p) {
+    const key = `${p.id}:${p.tag}:${this.version}`;
+    if (this._outdated?.key === key) return this._outdated.val;
+    const st = stabilityFor(verifyStability(p.pkg, p.m, p.files, { version: this.version }), p.sorted, this.version);
+    const val = st.level === "outdated" ? { made: st.tested, now: this.version, copies: st.copies } : null;
+    this._outdated = { key, val };
+    return val;
   }
   setBackground(pick) {
     const p = this.active;
@@ -583,7 +620,7 @@ export class Themes {
   stamp(id, live, { by } = {}) {
     const p = this.readPackage(id);
     if (!p) fail("No such theme.");
-    const syntax = syntaxCheck(p.pkg, [...p.sorted.replaces, ...p.sorted.assets]);
+    const syntax = syntaxCheck(p.pkg, [...p.sorted.replaces, ...p.sorted.assets, ...p.sorted.exts]);
     const safety = safetyScan(p.pkg, p.m, p.sorted);
     const want = PAGES.filter((x) => x !== "welcome");
     const runs = want.map((page) => ({ page, ...(Array.isArray(live) ? live.find((x) => x?.page === page) : null) }));
@@ -682,8 +719,8 @@ export function checkFolder(pkg, { version = "0.0.0" } = {}) {
   const { m, errors, warnings } = readManifest(readFileSync(join(pkg, MANIFEST), "utf8"), { pkg });
   if (!m) return { ok: false, errors, warnings };
   const files = listFiles(pkg), sorted = sortFiles(m, files);
-  if (!sorted.replaces.length && !sorted.adds.length) errors.push("It doesn't change anything the dashboard draws (theme.css, ui.css, a page or a script).");
-  const syntax = syntaxCheck(pkg, [...sorted.replaces, ...sorted.assets]);
+  if (!sorted.replaces.length && !sorted.adds.length && !sorted.exts.length) errors.push("It doesn't change anything the dashboard draws (theme.css, ui.css, a page or a script).");
+  const syntax = syntaxCheck(pkg, [...sorted.replaces, ...sorted.assets, ...sorted.exts]);
   for (const b of syntax.bad) errors.push(`${b.file} doesn't parse: ${b.error}`);
   const safety = safetyScan(pkg, m, sorted);
   const stability = verifyStability(pkg, m, files, { version });

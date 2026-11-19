@@ -67,6 +67,25 @@
     }, 4500));
   }
 
+  // ---------------------------------------------------------- a theme whose pages are older than this Aegis
+  // It replaces whole page scripts made on an older version, so what's new there is missing
+  // until it's updated. Said once per theme build and Aegis version; the default look is a click away.
+  if (T?.outdated && !C.preview) {
+    const key = `weft-outdated-${T.id}-${T.version}-${T.outdated.now}`;
+    let seen = false;
+    try { seen = localStorage.getItem(key) === "1"; } catch { /* private mode */ }
+    if (!seen) addEventListener("load", () => setTimeout(() => {
+      if (document.querySelector(".wh-bar")) return;          // an error bar says more
+      const bar = document.createElement("div");
+      bar.className = "wh-bar";
+      bar.setAttribute("role", "status");
+      bar.innerHTML = `<span><b>${h(T.name)}</b> has the pages of Aegis ${h(T.outdated.made)}; this is ${h(T.outdated.now)}. What's new in them shows once the theme is updated.</span>
+        <a href="/__gate/settings#themes">Themes</a><a href="/__gate/theme-off">Default look</a><button type="button" data-wh="x" aria-label="Dismiss">×</button>`;
+      bar.addEventListener("click", (e) => { if (e.target.closest('[data-wh="x"]')) { try { localStorage.setItem(key, "1"); } catch { /* */ } bar.remove(); } });
+      document.body.append(bar);
+    }, 1500));
+  }
+
   // ---------------------------------------------------------- backgrounds
   const src = (id, f) => `/__gate/backdrops/${id}${f}`;
   let media = C.media, pick = C.background;

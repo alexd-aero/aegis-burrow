@@ -1,14 +1,30 @@
 // Tunnel manager UI. No inline handlers (strict CSP): everything is wired
 // through data-act attributes and one delegated listener.
 import { chrome, AU, addonUpdCard, addonUpdClick, rootRun, rootChip } from "./common.js";
+import { page } from "./core/pages.js";
+import { loadExt, applyExt } from "./core/ext.js";
 import { distroLogo, distroLabel } from "./distros.js";
 import * as FLEET from "./fleet.js";
 
 const $ = (s, el = document) => el.querySelector(s);
-const app = $("#app");
+let app = $("#app");                 // a theme's router puts a new one in when Burrow comes back (P.mount)
+const P = page("tunnels");
 const S = { fb: {}, fbLoading: {}, intel: {}, intelOpen: null, shield: null, shCheck: null, scanning: false, updAt: 0, view: "list", port: null, list: [], detail: null, ports: null, timer: null, busy: false, modal: null, lastOk: 0,
             mode: "domain", pattern: "", integrations: [], integ: null, integData: null, forgeSummary: {}, addon: null,
             addons: null, scan: null, scanning: false, bridge: null, bridgeBusy: false };
+
+// The views a theme may draw its own way (Weft API 2: its ext/tunnels.js, public/core/ext.js).
+// Everything calls them by these names; V holds whose they are. Hooks: K.hooks, below.
+const V = { toast: toast0, spark: spark0, bars: bars0, lines: lines0, card: card0, subtabs: subtabs0, renderList: renderList0,
+            renderInteg: renderInteg0, renderAddons: renderAddons0, renderAddon: renderAddon0, renderDetail: renderDetail0,
+            renderShield: renderShield0, renderExt: renderExt0, paint: paint0, render: render0, transition: transition0,
+            draw: (el, html) => { el.innerHTML = html; } };      // how a view's markup goes in (a theme may morph it in place)
+const toast = (...a) => V.toast(...a), spark = (...a) => V.spark(...a), bars = (...a) => V.bars(...a), lines = (...a) => V.lines(...a);
+const card = (...a) => V.card(...a), subtabs = (...a) => V.subtabs(...a), renderList = (...a) => V.renderList(...a);
+const renderInteg = (...a) => V.renderInteg(...a), renderAddons = (...a) => V.renderAddons(...a), renderAddon = (...a) => V.renderAddon(...a);
+const renderDetail = (...a) => V.renderDetail(...a), renderShield = (...a) => V.renderShield(...a), renderExt = (...a) => V.renderExt(...a);
+const render = (...a) => V.render(...a), draw = (...a) => V.draw(...a);
+const hooks = { click: null, input: null, change: null, keydown: null, route: null, mount: [], leave: [] };
 
 const h = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtN = (n) => n == null ? "–" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "k" : Math.round(n).toLocaleString();
@@ -23,6 +39,8 @@ const displayName = (t) => t.name || t.title || (t.site ? t.site.url.replace(/^h
 // subdomain or the port, so that names it. A second tunnel on a port (a mirror) has a hidden key above
 // 65535, never shown: its subdomain names it. Port tunnels come as kind "port" (older gates: no kind).
 const wildNaming = () => /^NAME\./.test(S.pattern || "");
+// the naming pattern as you'd read it: <i>name</i>.tunnel.example.com, tunnel-PORT-label.example.com
+const patternHtml = () => h(S.pattern || "").replace(/^NAME\./, "<i>name</i>.");
 const keyName = (t) => {
   const port = !t.kind || t.kind === "port";
   if (port && t.port > 65535 && t.sub) return t.sub;
@@ -67,10 +85,11 @@ async function api(path, opts = {}) {
   return j;
 }
 function setLive(ok, text) {
+  if (!document.getElementById("liveState") || !P.alive()) return;
   const el = $("#liveState");
   el.innerHTML = `<i class="dot ${ok ? "ok" : "err"}"></i><span>${h(text)}</span>`;
 }
-function toast(msg) {
+function toast0(msg) {
   document.querySelectorAll(".toast").forEach((t) => t.remove());
   const t = document.createElement("div");
   t.className = "toast"; t.textContent = msg; document.body.append(t);
@@ -78,7 +97,7 @@ function toast(msg) {
 }
 
 // ------------------------------------------------------------------ charts
-function spark(values, w = 320, hgt = 44) {
+function spark0(values, w = 320, hgt = 44) {
   const max = Math.max(1, ...values);
   const step = w / Math.max(1, values.length - 1);
   const pts = values.map((v, i) => [i * step, hgt - 3 - (v / max) * (hgt - 8)]);
@@ -91,7 +110,7 @@ function spark(values, w = 320, hgt = 44) {
     <path d="${line}" fill="none" stroke="${flat ? "#3a3d42" : "#e8eaed"}" stroke-width="1.4" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
   </svg>`;
 }
-function bars(data, key, { errKey, w = 720, hgt = 150, color = "#d7dade" } = {}) {
+function bars0(data, key, { errKey, w = 720, hgt = 150, color = "#d7dade" } = {}) {
   const max = Math.max(1, ...data.map((d) => d[key]));
   const bw = w / data.length;
   let out = `<svg class="chart" viewBox="0 0 ${w} ${hgt}" preserveAspectRatio="none" role="img" aria-label="chart">`;
@@ -103,7 +122,7 @@ function bars(data, key, { errKey, w = 720, hgt = 150, color = "#d7dade" } = {})
   });
   return out + "</svg>";
 }
-function lines(data, keys, colors, { w = 720, hgt = 150 } = {}) {
+function lines0(data, keys, colors, { w = 720, hgt = 150 } = {}) {
   const max = Math.max(1, ...data.flatMap((d) => keys.map((k) => d[k])));
   const step = w / Math.max(1, data.length - 1);
   let out = `<svg class="chart" viewBox="0 0 ${w} ${hgt}" preserveAspectRatio="none" aria-hidden="true">`;
@@ -157,7 +176,7 @@ function pickRows(d) {
   if (!picks.length) return lives;
   return `${lives}<dt>Also on</dt><dd class="d-picks">${picks.map((z) => `<label class="check"><input type="checkbox" data-act="pick-domain" data-zone="${h(z)}" ${d.domains.includes(z) ? "checked" : ""}><span class="mono">${h(d.sub || d.port)}.${h(z)}</span></label>`).join("")}</dd>`;
 }
-function card(t) {
+function card0(t) {
   return `<article class="card tcard${t.enabled ? "" : " off"}" data-act="open" data-port="${t.port}">
     <div class="t-top">
       ${fav(t)}
@@ -207,7 +226,7 @@ function loadDown() {
   }).catch(() => {});
 }
 
-function subtabs() {
+function subtabs0() {
   const a = S.addon, linked = !!(a && a.addon), upd = !!(a && a.addon && a.addon.update && a.addon.update.available);
   const b = S.bridge, dot = b ? { ok: "ok", warn: "warn", fail: "err", off: "idle" }[b.state] : linked ? "ok" : "idle";
   const installed = S.addons ? S.addons.filter((x) => x.installed).length : null;
@@ -236,7 +255,7 @@ function reachCard(d) {
     <div class="row end" style="gap:8px;margin-top:10px"><span class="faint small">checked ${h(new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span>
       <button class="btn sm" data-act="reach-fix" ${S.reachBusy ? "disabled" : ""}>${S.reachBusy ? '<i class="spin"></i> Checking…' : "Check and fix now"}</button></div></div>`;
 }
-function renderList() {
+function renderList0() {
   const L = S.list;
   if (S.off) {
     app.innerHTML = `<div class="head"><div><h1>Connected apps</h1><p>Burrow (tunnels) is switched off. <a class="link" href="/__gate/settings#modules">Turn it on</a> to publish ports.</p></div></div>
@@ -251,8 +270,8 @@ function renderList() {
   app.innerHTML = `
     <div class="head">
       <div><h1>Burrow</h1><p>${S.mode === "domain"
-        ? `Publish any port at <span class="mono">${h(S.pattern)}</span>, behind the same post-quantum login.`
-        : `Publish any port on ${h(S.pattern)}, behind the same post-quantum login. <a class="link" href="/__gate/settings#domain">Use your own domain</a>`}</p></div>
+        ? `Publish any port at <span class="mono">${patternHtml()}</span>, behind the same post-quantum login.`
+        : `Publish any port on ${patternHtml()}, behind the same post-quantum login. <a class="link" href="/__gate/settings#domain">Use your own domain</a>`}</p></div>
       <div class="spacer"></div>
       <button class="btn primary" data-act="new">${ICON.plus} New tunnel</button>
     </div>
@@ -414,12 +433,12 @@ function deskCard(d) {
   </article>`;
 }
 
-function renderInteg() {
+function renderInteg0() {
   const d = S.integData;
   const i = (d && d.integration) || S.integrations.find((x) => x.id === S.integ);
-  if (!i) { app.innerHTML = '<p class="muted">Loading…</p>'; return; }
+  if (!i) { draw(app, '<p class="muted">Loading…</p>'); return; }
   const desks = d ? d.desktops : [];
-  app.innerHTML = `
+  draw(app, `
     <button class="back" data-act="home">${ICON.back} Burrow</button>
     <section class="card lit d-head">
       <div class="integ-logo lg">${i.logo ? `<img src="${h(i.logo)}" alt="">` : h(i.name[0])}</div>
@@ -434,7 +453,7 @@ function renderInteg() {
     ${desks.length ? `<div class="grid">${desks.map(deskCard).join("")}</div>` : d && d.reachable ? `
       <div class="card lit empty"><div class="big">${ICON.desk}</div><h2>No desktops yet</h2>
         <p>Desktops you create in ${h(i.name)} show up here with their links, and you can publish any of them through Aegis.</p>
-        <a class="btn primary" href="${h(i.dashboard)}" target="_blank" rel="noopener">${ICON.ext} Open ${h(i.name)}</a></div>` : ""}`;
+        <a class="btn primary" href="${h(i.dashboard)}" target="_blank" rel="noopener">${ICON.ext} Open ${h(i.name)}</a></div>` : ""}`);
 }
 
 // ------------------------------------------------------------------ addon
@@ -655,13 +674,13 @@ function foundRow(e) {
       : `<button class="btn sm${e.found ? " primary" : ""}" data-act="ad-add" data-src="${h(e.source)}">${e.found ? "Add and link" : "Add"}</button>`}
   </div>`;
 }
-function renderAddons() {
+function renderAddons0() {
   const list = S.addons, sc = S.scan;
   const found = sc ? sc.addons.filter((e) => !e.registered) : [];
   // what's being typed survives the repaint every few seconds (as on the Shield tab)
   const was = document.getElementById("adSrc");
   const keep = was && { value: was.value, focused: document.activeElement === was, from: was.selectionStart, to: was.selectionEnd, err: document.getElementById("adErr")?.textContent || "" };
-  app.innerHTML = `
+  draw(app, `
     <div class="head"><div><h1>Burrow</h1><p>Addons: apps that install beside Burrow. The same format as Selkies Forge's, so one addon works in both unless it says otherwise.</p></div></div>
     ${subtabs()}
     <section class="card panel addbar">
@@ -679,7 +698,7 @@ function renderAddons() {
     </section>
     ${!list ? '<p class="muted">Loading…</p>' : list.length ? `<div class="grid">${list.map(adCard).join("")}</div>` : `
       <div class="card lit empty"><div class="big">${ICON.box}</div><h2>No addons yet</h2>
-        <p>Paste a repository link above, or add one the scan found.</p></div>`}`;
+        <p>Paste a repository link above, or add one the scan found.</p></div>`}`);
   if (keep) {
     const i = $("#adSrc");
     i.value = keep.value;
@@ -687,7 +706,7 @@ function renderAddons() {
     if (keep.focused) { i.focus({ preventScroll: true }); try { i.setSelectionRange(keep.from, keep.to); } catch {} }
   }
   const form = $("#adForm");
-  form.addEventListener("submit", (e) => { e.preventDefault(); addAddon($("#adSrc").value, $("#adGo")); });
+  if (!form.wired) { form.wired = true; form.addEventListener("submit", (e) => { e.preventDefault(); addAddon($("#adSrc").value, $("#adGo")); }); }
 }
 async function addAddon(src, btn) {
   if (!String(src || "").trim()) return;
@@ -854,17 +873,17 @@ async function checkUpdates(id) {
   } catch (e) { if (S.modal) S.modal.querySelector(".modal").innerHTML = `<h2>Could not check</h2><p class="err-msg">${h(e.message)}</p><div class="modal-actions"><button class="btn primary" data-act="close">Close</button></div>`; }
 }
 
-function renderAddon() {
+function renderAddon0() {
   const a = S.addon;
-  if (!a) { app.innerHTML = `<div class="head"><div><h1>Burrow</h1><p>Loading…</p></div></div>${subtabs()}`; return; }
+  if (!a) { draw(app, `<div class="head"><div><h1>Burrow</h1><p>Loading…</p></div></div>${subtabs()}`); return; }
   const f = a.forge, ad = a.addon, man = a.manifest, c = a.control || { clients: [], activity: [] };
   if (!f && !ad) {
     // No Forge here: nothing to link, and nothing pushed on anyone.
-    app.innerHTML = `<div class="head"><div><h1>Burrow</h1><p>Selkies Forge, and linking it with Aegis × Burrow.</p></div></div>
+    draw(app, `<div class="head"><div><h1>Burrow</h1><p>Selkies Forge, and linking it with Aegis × Burrow.</p></div></div>
       ${subtabs()}
       <section class="card panel ab-none"><img src="/__gate/logos/forge.svg" alt="" width="44" height="44">
         <div><h3>Selkies Forge isn't on this machine</h3>
-        <p class="muted">That's fine: Aegis × Burrow works on its own, and there is nothing to link. If Selkies Forge is ever installed here, Burrow notices within a minute and this tab offers to connect the two.</p></div></section>`;
+        <p class="muted">That's fine: Aegis × Burrow works on its own, and there is nothing to link. If Selkies Forge is ever installed here, Burrow notices within a minute and this tab offers to connect the two.</p></div></section>`);
     return;
   }
   const upd = ad && ad.update, sum = f ? S.forgeSummary[f.id] : null;
@@ -873,7 +892,7 @@ function renderAddon() {
   const chip = (t, cls = "") => `<span class="ab-chip ${cls}">${t}</span>`;
   const who = (id) => id === "selkies-forge" ? `<img src="${h(f && f.logo ? f.logo : "/__gate/logos/forge.svg")}" alt="">Selkies Forge`
     : id === "cli" ? `<span class="ab-ico">${ICON.term}</span>the burrow CLI` : `<span class="ab-ico">${ICON.plug}</span>${h(id)}`;
-  app.innerHTML = `
+  draw(app, `
     <div class="head">
       <div><h1>Burrow</h1><p>The engine under Aegis, and how Selkies Forge runs the two of them as one addon.</p></div>
       <div class="spacer"></div>
@@ -919,10 +938,10 @@ function renderAddon() {
           <span class="ab-who sm">${who(e.client)}</span><span>${h(e.action)}</span>
           ${e.port ? `<span class="pill mono">:${e.port}</span>` : ""}${e.name ? `<span class="muted">${h(e.name)}</span>` : ""}</li>`).join("")}</ul>`
         : `<p class="muted" style="margin:${c.clients.length ? "12px" : "0"} 0 0">No changes yet. When Selkies Forge publishes or unpublishes a desktop through Burrow, it shows up here.</p>`}
-    </section>`;
+    </section>`);
 }
 
-function renderDetail() {
+function renderDetail0() {
   const d = S.detail;
   if (!d) { app.innerHTML = '<p class="muted">Loading…</p>'; return; }
   const tot = d.status["2xx"] + d.status["3xx"] + d.status["4xx"] + d.status["5xx"];
@@ -1090,17 +1109,17 @@ function shSwitch(key, on, title, sub) {
 }
 // Bulwark (github.com/alexd-aero/bulwark), when installed, takes the built-in shield's place
 const bulwark = () => !!S.me?.extensions?.some((x) => x.id === "bulwark");
-function renderShield() {
+function renderShield0() {
   if (bulwark()) { location.href = "/__gate/bulwark/"; return; }
   const v = S.shield;
   const head = `<div class="head"><div><h1>Shield</h1><p>Every request to a tunnel or the dashboard is checked first: blocklisted addresses, payloads and the scanners behind them are turned away before they reach an app.</p></div></div>${subtabs()}`;
-  if (!v) { app.innerHTML = head + '<p class="muted"><i class="spin"></i> Loading…</p>'; return; }
+  if (!v) { draw(app, head + '<p class="muted"><i class="spin"></i> Loading…</p>'); return; }
   const st = v.stats, loaded = v.feeds.filter((f) => f.loadedNow), entries = loaded.reduce((a, f) => a + (f.count || 0), 0);
   const ipCell = (ip, cc) => `<span class="mono">${flag(cc)} ${h(ip)}</span>`;
   const c = S.shCheck;
   // what's being typed survives the repaint every few seconds
   const keep = ["shIp", "shBan", "shAllow"].map((id) => { const i = document.getElementById(id); return [id, i?.value || "", document.activeElement === i]; });
-  app.innerHTML = `${head}
+  draw(app, `${head}
     <div class="stats">
       <div class="card stat"><b>${fmtN(st.bans)}</b><span>banned now</span><div class="sub">${fmtN(st.banned)} bans since ${new Date(st.since).toLocaleDateString()}</div></div>
       <div class="card stat"><b>${fmtN(st.blocked)}</b><span>requests turned away</span><div class="sub">from banned addresses</div></div>
@@ -1155,7 +1174,7 @@ function renderShield() {
         ${v.allow.map((a) => `<div class="kv-row wide"><span>${ipCell(a.ip)} <span class="pill ok">allowed</span></span><span><button class="btn sm ghost" data-act="sh-disallow" data-ip="${h(a.ip)}">Remove</button></span></div>`).join("")}
         ${v.trusted.map((t) => `<div class="kv-row wide"><span>${ipCell(t.ip)} <span class="faint small">signed in</span></span><span class="faint small">${ago(t.at)}</span></div>`).join("") || (v.allow.length ? "" : '<p class="muted small" style="margin:0">Addresses you sign in from show up here.</p>')}
       </section>
-    </div>`;
+    </div>`);
   for (const [id, val, focused] of keep) {
     const i = document.getElementById(id);
     if (!i) continue;
@@ -1181,18 +1200,33 @@ async function shieldCheck(ip) {
   S.shCheck = { ip }; render();
 }
 
-function render() {
-  if (S.modal) return;          // never repaint under an open form
+function render0() {
+  if (S.modal || !P.alive()) return;          // never repaint under an open form, nor while another page is on screen
+  V.paint();
+}
+// what the view draws, then the element a link pointed at (flashed)
+function paint0() {
   if (S.view === "detail") renderDetail(); else if (S.view === "integ") renderInteg(); else if (S.view === "forge") renderAddon();
   else if (S.view === "addons") renderAddons(); else if (S.view === "shield") renderShield();
+  else if (S.view === "x") { renderExt(); wirePanels(); }
   else if (S.view === "machines") FLEET.render(app, subtabs()); else { renderList(); wirePanels(); }
   const to = S.scrollTo && document.getElementById(S.scrollTo);
   if (to) { S.scrollTo = null; to.scrollIntoView({ block: "center" }); to.classList.remove("flash"); void to.offsetWidth; to.classList.add("flash"); }
 }
+// one addon's panel on a side of its own (#/x/ID)
+function renderExt0() {
+  const id = S.port;
+  if (!PANELS.has(id)) {
+    const gone = S.me && !(S.me.extensions || []).some((x) => x.id === id);
+    app.innerHTML = `${subtabs()}<div class="card panel">${gone ? `<span class="muted">${h(id)} isn't installed here, or has no panel.</span> <a class="link" href="#/addons">Addons</a>` : '<span class="spin"></span> <span class="muted">Loading…</span>'}</div>`;
+    return;
+  }
+  app.innerHTML = `${subtabs()}${addonUpdCard(id)}<div class="panel-slot" data-panel="${h(id)}">${(() => { try { return PANELS.get(id).card(panelCtx(id)); } catch (e) { console.warn(e); return `<div class="card panel note-err">${h(e.message)}</div>`; } })()}</div>`;
+}
 
 // ------------------------------------------------------------------ data
 async function refresh() {
-  if (S.busy || document.hidden) return;
+  if (S.busy || document.hidden || !P.alive()) return;
   S.busy = true;
   loadDown();
   try {
@@ -1246,7 +1280,7 @@ async function refresh() {
   } catch (e) {
     setLive(false, e.message === "No such tunnel." ? "gone" : "offline");
     if (e.message === "No such tunnel.") go("list");
-  } finally { S.busy = false; }
+  } finally { S.busy = false; P.ready(); }
 }
 function schedule() {
   clearInterval(S.timer);
@@ -1254,21 +1288,29 @@ function schedule() {
                                  : S.view === "forge" || S.view === "addons" ? 5000 : 3000);
 }
 function go(view, port) {
+  const same = S.view === view && S.port === (view === "integ" ? null : port || null);
   S.view = view; S.detail = null;
   if (view === "integ") { S.integ = port; S.integData = null; S.port = null; } else S.port = port || null;
-  const want = view === "detail" ? `#/t/${port}` : view === "integ" ? `#/i/${encodeURIComponent(port)}` : view === "forge" ? "#/forge"
+  const want = view === "detail" ? `#/t/${port}` : view === "x" ? `#/x/${port}` : view === "integ" ? `#/i/${encodeURIComponent(port)}` : view === "forge" ? "#/forge"
     : view === "addons" ? "#/addons" : view === "shield" ? "#/shield" : view === "machines" ? "#/machines" : "#/";
   // what the address already said (a load, Back) replaces its entry; a click adds one
   if (location.hash !== want) (S.replaceNav ? history.replaceState : history.pushState).call(history, null, "", want);
-  render(); refresh(); schedule();
-  window.scrollTo(0, 0);
+  schedule();
+  V.transition(view, { same });
 }
+// how one side gives way to the next (a theme may animate it): draw it, fetch it, from the top
+function transition0() { render(); refresh(); window.scrollTo(0, 0); }
 function fromHash() {
+  if (!/\/tunnels$/.test(location.pathname)) return;      // Back to another page: a theme's router has it
   S.replaceNav = true;
   try { fromHash0(); } finally { S.replaceNav = false; }
 }
 function fromHash0() {
+  if (hooks.route && hooks.route(location.hash) === true) return;          // a theme's own address
   if (location.hash === "#/pages") { S.scrollTo = "pagesCard"; history.replaceState(null, "", "#/"); }
+  if (location.hash === "#/new") { history.replaceState(null, "", "#/"); go("list"); setTimeout(() => tunnelForm(), 350); return; }
+  const x = /^#\/x\/([a-z0-9-]+)/.exec(location.hash);
+  if (x) return go("x", x[1]);
   const m = /^#\/t\/(\d+)/.exec(location.hash);
   const i = /^#\/i\/([a-z0-9-]+)/.exec(location.hash);
   if (m) go("detail", Number(m[1])); else if (i) go("integ", i[1]); else if (/^#\/(forge|addon)$/.test(location.hash)) go("forge");
@@ -1702,10 +1744,11 @@ function confirmDelete(t) {
 // ------------------------------------------------------------------ events
 const patch = (port, body) => api(`/__gate/api/tunnels/${port}`, { method: "PATCH", body: JSON.stringify(body) });
 
-document.addEventListener("click", async (e) => {
+P.on(document, "click", async (e) => {
   const el = e.target.closest("[data-act]");
   if (!el) return;
   const act = el.dataset.act;
+  if (hooks.click && await hooks.click(act, el, e) === true) return;     // a theme's own controls
   if (e.target.closest("[data-stop]") && act === "open") return;     // links/switches inside a card
   const port = Number(el.dataset.port || S.port);
   if (act === "integ" && e.target.closest("[data-stop]")) return;
@@ -1716,7 +1759,7 @@ document.addEventListener("click", async (e) => {
                                           (p) => { if (p.self) go("integ", el.dataset.id); else window.open(p.url, "_blank", "noopener"); })) return;
     if (act === "open") go("detail", port);
     else if (act === "home") go("list");
-    else if (act === "tab") go(["forge", "addons", "shield", "machines"].includes(el.dataset.v) ? el.dataset.v : "list");
+    else if (act === "tab") el.dataset.v === "x" ? go("x", el.dataset.id) : go(["forge", "addons", "shield", "machines"].includes(el.dataset.v) ? el.dataset.v : "list");
     else if (act.startsWith("fl-")) await FLEET.click(el, act);
     else if (act === "bridge-check") loadBridge(true);
     else if (act === "bridge-ask") bridgeAsk();
@@ -1838,7 +1881,9 @@ document.addEventListener("click", async (e) => {
   } catch (ex) { toast(ex.message); }
 });
 
-document.addEventListener("change", async (e) => {
+P.on(document, "input", (e) => { hooks.input?.(e); });
+P.on(document, "change", async (e) => {
+  if (hooks.change && hooks.change(e) === true) return;
   const sw = e.target.closest('[data-act="sh-set"]');
   if (sw) {
     try { S.shield = await api("/__gate/api/shield", { method: "PUT", body: JSON.stringify({ [sw.dataset.k]: sw.checked }) }); render(); }
@@ -1859,7 +1904,8 @@ document.addEventListener("change", async (e) => {
   catch (ex) { el.checked = !el.checked; toast(ex.message); }
 });
 
-document.addEventListener("keydown", (e) => {
+P.on(document, "keydown", (e) => {
+  if (hooks.keydown && hooks.keydown(e) === true) return;
   if (e.key === "Escape" && S.modal) closeModal();
   if (e.key === "Enter" && e.target.id === "shIp") shieldCheck(e.target.value);
   if (e.key === "Enter" && e.target.id === "shBan") $('[data-act="sh-ban-input"]')?.click();
@@ -1869,14 +1915,34 @@ document.addEventListener("keydown", (e) => {
   const i = e.target.closest?.(".integ");
   if (i && (e.key === "Enter" || e.key === " ") && e.target === i) { e.preventDefault(); go("integ", i.dataset.id); }
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-window.addEventListener("popstate", fromHash);
+P.on(document, "visibilitychange", () => { if (!document.hidden) refresh(); });
+P.on(window, "popstate", fromHash);
 // a favicon that fails to load falls back to the letter
 document.addEventListener("error", (e) => {
   const img = e.target;
   if (img.tagName === "IMG" && img.dataset.fallback) img.parentElement.textContent = img.dataset.fallback;
 }, true);
 
+// ------------------------------------------------------------------ the theme's extension, then off we go
+// K: the page's kit for a theme's ext/tunnels.js. Its views go in V; its own state can live in S.
+const K = { V, S, hooks, P, get app() { return app; }, $, h, api, go, render, draw, refresh, renderInteg, renderAddons, renderAddon, renderShield,
+            renderDetail, renderList, renderExt, card, subtabs, spark, bars, lines, schedule, toast, openModal, closeModal, ICON, PANELS,
+            fmtN, fmtB, fmtMs, ago, clock, flag, displayName, keyName, fav, statusPill, accessPill, targetPill, alsoOk, alsoLine, alsoRows, pickRows, intelDetails, reachCut, PROVIDER,
+            downCards, loadDown, reachCard, pagesOn, isSite, panelCtx, wirePanels, loadPanels, siteRow, pagesCard, integCard, deskLinks, deskCard,
+            addonHero, addonSteps, bridgePanel, adCard, foundRow, renderList0, card0, subtabs0, renderDetail0, renderInteg0, renderAddons0,
+            renderAddon0, renderShield0, renderExt0, paint0, render0, transition0, spark0, bars0, lines0, toast0, tunnelForm, passwordForm,
+            confirmDelete, fbPanel, intelBadge, shieldBadge, bulwark, zoneName, defaultLabel, previewText, accessSeg, pwFields, wildNaming, patternHtml,
+            AU, addonUpdCard, addonUpdClick, rootRun, rootChip, FLEET, distroLogo, distroLabel, chrome };
+applyExt("tunnels", await loadExt("tunnels"), K);
+
+// a theme's router brings Burrow back: the new #app, the same state
+P.onLeave(() => { clearInterval(S.timer); S.modal?.remove(); S.modal = null; for (const f of hooks.leave) f(); });
+P.mount(() => {
+  app = $("#app"); S.busy = false; S.lastOk = 0;
+  for (const f of hooks.mount) f();
+  chrome("tunnels").then((me) => { S.me = me; AU.list = me?.addonUpdates || []; render(); });
+  fromHash();
+});
 FLEET.init({ api, toast, openModal, closeModal, render, jobRun: (job, pollUrl, after) => jobFollow(job, pollUrl, after, false) });
 chrome("tunnels").then((me) => { S.me = me; AU.list = me?.addonUpdates || []; S.updAt = Date.now(); loadPanels(); render(); loadUpdates(true); });
 fromHash();
