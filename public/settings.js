@@ -3,6 +3,7 @@ import { $, h, api, post, toast, ago, chrome, ICONS, UPD, updHero, verJump, runU
 import { themesBody, wireThemes } from "./themes.js";
 import { devBody, wireDev, refreshDev } from "./devkeys.js";
 import { ssoBody, wireSso } from "./sso.js";
+import { backupsBody, wireBackups, refreshBackups } from "./backups.js";
 import { page } from "./core/pages.js";
 import { loadExt, applyExt } from "./core/ext.js";
 
@@ -723,6 +724,7 @@ const INDEX = [
   ["API examples (curl, Node.js, Python)", "developer", "example usage code sample curl node python javascript snippet docs"],
   ["Switch the API off", "developer", "disable api off revoke all keys"],
   ["Home network: names like aegis.local", "local", "local lan mdns home network offline no domain name .local bonjour avahi"],
+  ["Backups: encrypted, to a disk, a machine or the cloud", "backups", "backup restore encrypted passphrase disk s3 backblaze b2 wasabi schedule copy save"],
   ["Where apps live (an app under a path)", "advanced", "path mount subpath directory base url /__gate/termix /__gate/forge advanced root"],
 ];
 function searchOpen() {
@@ -890,7 +892,7 @@ function render() {
   if (S.busy) return;
   const me = S.me || {};
   const focusId = document.activeElement?.id;
-  if (focusId && (["label", "odLabel", "odRename", "odZone", "odToken", "nmPrefix", "nmRelay", "pwUser", "pwCur", "pwNew", "pwNew2", "siTitle", "siSub", "siDays", "siTries", "siMins", "frPaste", "frToken", "odSubName", "thSrc", "vaUser", "vaPort", "vaPw", "vaKey"].includes(focusId) || focusId.startsWith("mnt-") || focusId.startsWith("dv"))) return;   // never repaint under typing
+  if (focusId && (["label", "odLabel", "odRename", "odZone", "odToken", "nmPrefix", "nmRelay", "pwUser", "pwCur", "pwNew", "pwNew2", "siTitle", "siSub", "siDays", "siTries", "siMins", "frPaste", "frToken", "odSubName", "thSrc", "vaUser", "vaPort", "vaPw", "vaKey", "bkPass", "bkPass2", "bkFolder", "bkPath", "bkEp", "bkBucket", "bkPrefix", "bkAk", "bkSk", "bkAt", "bkKeep"].includes(focusId) || focusId.startsWith("mnt-") || focusId.startsWith("dv"))) return;   // never repaint under typing
   if (document.querySelector(".srch")) return;   // nor under the search box
   if (document.activeElement?.closest?.(".sso-sec") && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;   // nor under a sign-in provider's form
   if (hooks.beforeRender && hooks.beforeRender() === false) return;
@@ -900,6 +902,7 @@ function render() {
   wireThemes(render);
   wireDev(render);
   wireSso(render);
+  wireBackups(render);
   landOnHash();
 }
 // Every section, as data: {id, title, sub, body} (body: its HTML now). The page draws them in this order;
@@ -910,6 +913,7 @@ function sections() {
     S_("signin", "Sign-in", "What the sign-in page says, how long a sign-in lasts, and other ways in: Google, Auth0, any OpenID Connect, OAuth 2.0 or SAML provider.", signinBody() + ssoBody()),
     S_("themes", "Themes", "A new look for the signed-in pages, as Weft themes: from a .zip, a link, or a fork of the Weft repository.", themesBody()),
     S_("updates", "Updates", "New versions of Aegis × Burrow, by hand or by themselves.", updatesBody()),
+    S_("backups", "Backups", "This dashboard and your apps, encrypted, to a disk, another machine or cloud storage, on a schedule; and back again.", backupsBody()),
     S_("changelog", "Changelog", "What changed lately in Aegis × Burrow, Selkies Forge and the Weft Architecture.", changelogBody()),
     S_("modules", "Modules", "What Aegis runs besides the gate.", modulesBody()),
     S_("domain", "Domain", "Where the dashboard and the tunnels live.", domainBody()),
@@ -1190,6 +1194,7 @@ async function load() {
     S.local = local || S.local;
     if (!S.upd && !S.checking) checkUpdates(false);
     refreshDev();
+    refreshBackups().then(() => render());
     if (S.vers === undefined) { S.vers = null; loadVersions(); }
     loadLog(S.log);
   } catch (e) { toast(e.message); }
