@@ -17,13 +17,13 @@ const S = { fb: {}, fbLoading: {}, intel: {}, intelOpen: null, shield: null, shC
 // Everything calls them by these names; V holds whose they are. Hooks: K.hooks, below.
 const V = { toast: toast0, spark: spark0, bars: bars0, lines: lines0, card: card0, subtabs: subtabs0, renderList: renderList0,
             renderInteg: renderInteg0, renderAddons: renderAddons0, renderAddon: renderAddon0, renderDetail: renderDetail0,
-            renderShield: renderShield0, renderExt: renderExt0, renderUptime: renderUptime0, paint: paint0, render: render0, transition: transition0,
+            renderShield: renderShield0, renderExt: renderExt0, renderUptime: renderUptime0, renderL4: renderL40, paint: paint0, render: render0, transition: transition0,
             draw: (el, html) => { el.innerHTML = html; } };      // how a view's markup goes in (a theme may morph it in place)
 const toast = (...a) => V.toast(...a), spark = (...a) => V.spark(...a), bars = (...a) => V.bars(...a), lines = (...a) => V.lines(...a);
 const card = (...a) => V.card(...a), subtabs = (...a) => V.subtabs(...a), renderList = (...a) => V.renderList(...a);
 const renderInteg = (...a) => V.renderInteg(...a), renderAddons = (...a) => V.renderAddons(...a), renderAddon = (...a) => V.renderAddon(...a);
 const renderDetail = (...a) => V.renderDetail(...a), renderShield = (...a) => V.renderShield(...a), renderExt = (...a) => V.renderExt(...a);
-const renderUptime = (...a) => V.renderUptime(...a);
+const renderUptime = (...a) => V.renderUptime(...a), renderL4 = (...a) => V.renderL4(...a);
 const render = (...a) => V.render(...a), draw = (...a) => V.draw(...a);
 const hooks = { click: null, input: null, change: null, keydown: null, route: null, mount: [], leave: [] };
 
@@ -240,6 +240,7 @@ function subtabs0() {
     <button data-act="tab" data-v="addons" class="${S.view === "addons" ? "on" : ""}">${ICON.box}Addons${installed != null ? `<span class="count">${installed}</span>` : ""}${AU.list.length ? '<span class="newchip">update</span>' : ""}</button>
     ${S.me?.modules?.fleet ? `<button data-act="tab" data-v="machines" class="${S.view === "machines" ? "on" : ""}">${ICON.machine}Machines${FLEET.machines().length ? `<span class="count">${FLEET.machines().length}</span>` : ""}</button>` : ""}
     <button data-act="tab" data-v="uptime" class="${S.view === "uptime" ? "on" : ""}">${ICON.pulse}Uptime${upBadge()}</button>
+    <button data-act="tab" data-v="l4" class="${S.view === "l4" ? "on" : ""}">${ICON.plug || ICON.tunnel}TCP &amp; UDP${L4.data?.tunnels?.length ? `<span class="count">${L4.data.tunnels.length}</span>` : ""}</button>
     ${bulwark() ? "" : `<button data-act="tab" data-v="shield" class="${S.view === "shield" ? "on" : ""}">${ICON.shield}Shield${S.shield?.stats?.bans ? `<span class="count">${S.shield.stats.bans}</span>` : ""}</button>`}
     ${forgeHere ? `<button data-act="tab" data-v="forge" class="${S.view === "forge" ? "on" : ""}"><img class="tab-logo" src="/__gate/logos/forge.svg" alt="">Selkies Forge${forgeReal && (a || b) ? `<i class="dot ${dot}"></i>` : ""}${upd ? '<span class="newchip">update</span>' : ""}</button>` : ""}
   </nav>`;
@@ -1213,6 +1214,7 @@ function paint0() {
   else if (S.view === "addons") renderAddons(); else if (S.view === "shield") renderShield();
   else if (S.view === "x") { renderExt(); wirePanels(); }
   else if (S.view === "uptime") renderUptime();
+  else if (S.view === "l4") renderL4();
   else if (S.view === "machines") FLEET.render(app, subtabs()); else { renderList(); wirePanels(); }
   const to = S.scrollTo && document.getElementById(S.scrollTo);
   if (to) { S.scrollTo = null; to.scrollIntoView({ block: "center" }); to.classList.remove("flash"); void to.offsetWidth; to.classList.add("flash"); }
@@ -1280,6 +1282,7 @@ async function refresh() {
     }
     S.lastOk = Date.now();
     if (S.view === "uptime") loadUptime();
+    if (S.view === "l4") loadL4();
     setLive(true, "live");
     render();
   } catch (e) {
@@ -1297,10 +1300,11 @@ function go(view, port) {
   S.view = view; S.detail = null;
   if (view === "integ") { S.integ = port; S.integData = null; S.port = null; } else S.port = port || null;
   const want = view === "detail" ? `#/t/${port}` : view === "x" ? `#/x/${port}` : view === "integ" ? `#/i/${encodeURIComponent(port)}` : view === "forge" ? "#/forge"
-    : view === "addons" ? "#/addons" : view === "shield" ? "#/shield" : view === "machines" ? "#/machines" : view === "uptime" ? "#/uptime" : "#/";
+    : view === "addons" ? "#/addons" : view === "shield" ? "#/shield" : view === "machines" ? "#/machines" : view === "uptime" ? "#/uptime" : view === "l4" ? "#/tcp-udp" : "#/";
   // what the address already said (a load, Back) replaces its entry; a click adds one
   if (location.hash !== want) (S.replaceNav ? history.replaceState : history.pushState).call(history, null, "", want);
   if (view === "uptime") loadUptime();
+  if (view === "l4") loadL4();
   schedule();
   V.transition(view, { same });
 }
@@ -1321,7 +1325,7 @@ function fromHash0() {
   const i = /^#\/i\/([a-z0-9-]+)/.exec(location.hash);
   if (m) go("detail", Number(m[1])); else if (i) go("integ", i[1]); else if (/^#\/(forge|addon)$/.test(location.hash)) go("forge");
   else if (location.hash === "#/addons") go("addons"); else if (location.hash === "#/shield") go("shield");
-  else if (location.hash === "#/machines") go("machines"); else if (/^#\/?uptime/.test(location.hash)) go("uptime"); else go("list");
+  else if (location.hash === "#/machines") go("machines"); else if (/^#\/?uptime/.test(location.hash)) go("uptime"); else if (location.hash === "#/tcp-udp") go("l4"); else go("list");
 }
 
 // ------------------------------------------------------------------ modals
@@ -1536,6 +1540,83 @@ async function upAlerts() {
   });
 }
 
+// ------------------------------------------------------------------ TCP & UDP
+// Raw ports for what isn't a website (a game server, SSH, WireGuard), on your VPS: Cloudflare can't
+// carry them, so they ride the relay link (burrow/l4.mjs, relay/l4.mjs). No sign-in page exists for
+// raw TCP or UDP, so one is public or open only to a list of addresses, checked on the VPS.
+const L4 = { data: null, at: 0, busy: false, err: null };
+async function loadL4(force) {
+  if (L4.busy || (!force && Date.now() - L4.at < 4000)) return;
+  L4.busy = true;
+  try { L4.data = await api("/__gate/api/tunnels/l4"); L4.err = null; } catch (e) { L4.err = e.message; }
+  L4.busy = false; L4.at = Date.now();
+  if (S.view === "l4") render();
+}
+const l4Bytes = (n) => fmtB(n || 0);
+function l4Row(t) {
+  const L = t.listener || {}, live = t.live || {}, st = !t.enabled ? ["idle", "off"] : L.state === "listening" || L.state === "open" ? ["ok", "listening"] : L.error ? ["err", L.error] : ["idle", L.state || "waiting for the VPS"];
+  return `<div class="l4-row${t.enabled ? "" : " off"}">
+    <span class="l4-kind ${h(t.kind)}">${h(t.kind.toUpperCase())}</span>
+    <div class="l4-name"><b>${h(t.name || t.sub || `port ${t.publicPort}`)}</b><span class="mono">${h(t.named || t.address || "")} → ${h(t.target || "")}</span></div>
+    <span class="l4-st ${st[0]}"><i class="dot ${st[0]}"></i>${h(st[1])}</span>
+    <span class="l4-n"><b>${live.open ?? L.open ?? 0}</b> ${t.kind === "udp" ? "sessions" : "open"}<em>${l4Bytes(live.bytesIn ?? L.bytesIn)} in · ${l4Bytes(live.bytesOut ?? L.bytesOut)} out</em></span>
+    <span class="pill ${t.access === "public" ? "warn" : ""}">${t.access === "public" ? "public" : `${(t.allow || []).length} address${(t.allow || []).length === 1 ? "" : "es"}`}</span>
+    <span class="l4-acts">${t.address ? `<button class="copy" data-act="copy" data-text="${h(t.named || t.address)}" title="Copy">${ICON.copy}</button>` : ""}
+      <button class="iconbtn" data-act="l4-edit" data-port="${t.port}" title="Change" aria-label="Change">${ICON.gear || "⚙"}</button>
+      <label class="switch" title="${t.enabled ? "On" : "Off"}"><input type="checkbox" data-act="l4-toggle" data-port="${t.port}" ${t.enabled ? "checked" : ""} aria-label="On or off"><i></i></label></span>
+  </div>`;
+}
+function renderL40() {
+  const d = L4.data;
+  if (!d) { draw(app, `${subtabs()}<div class="card panel">${L4.err ? `<span class="err-msg">${h(L4.err)}</span>` : '<span class="spin"></span> <span class="muted">Loading…</span>'}</div>`); return; }
+  const noVps = !d.vps;
+  draw(app, `${subtabs()}
+    <section class="card l4-head"><div><h3>TCP &amp; UDP <span class="faint">for what isn't a website</span></h3>
+      <p class="muted small">Game servers (Minecraft, Valheim…), SSH, WireGuard, anything with a port: your VPS listens on a port of its own and hands it to this machine over the relay link. ${h(d.note || "")}</p></div>
+      ${noVps ? "" : `<button class="btn primary" data-act="l4-new">${ICON.plus} New TCP/UDP tunnel</button>`}</section>
+    ${noVps ? `<section class="card l4-novps"><b>First, a VPS</b><p class="muted">Cloudflare can't carry raw TCP or UDP, so these go through a server of yours: any small VPS, a few dollars a month. Link it once and Aegis sets it up.</p>
+      <a class="btn primary" href="/__gate/settings#domain">Link your VPS</a> <span class="faint small">Settings → Domain → Your VPS: paste one command, or let Aegis do it with its password.</span></section>`
+      : `<section class="card l4-list">${d.tunnels.length ? d.tunnels.map(l4Row).join("") : '<p class="muted small">None yet. A Minecraft server is TCP 25565; WireGuard is UDP 51820.</p>'}
+        <p class="faint small l4-vps">On ${h(d.vps?.host || d.vps || "your VPS")}${d.link?.state ? ` · link ${h(d.link.state)}` : ""}${d.agent?.error ? ` · ${h(d.agent.error)}` : ""}. A cloud provider's own firewall (security group) may still need the port opened there.</p></section>`}`);
+}
+function l4Form(t) {
+  const edit = !!t, d = L4.data?.defaults || {};
+  const st = { kind: t?.kind || "tcp", access: t?.access || "public" };
+  openModal(`<h2>${edit ? `Change ${h(t.name || `port ${t.publicPort}`)}` : "New TCP/UDP tunnel"}</h2>
+    <p class="muted">${edit ? "" : "Your VPS listens on the public port and passes everything to the target here. No login is possible on a raw port: make it public, or open only to the addresses you list."}</p>
+    <form id="l4F" autocomplete="off">
+      ${edit ? "" : `<div class="field"><span>Kind</span><div class="seg" id="l4K"><button type="button" data-v="tcp" class="on">TCP</button><button type="button" data-v="udp">UDP</button></div></div>`}
+      <div class="row flexwrap"><label class="field grow"><span>Public port <span class="faint">(on the VPS)</span></span><input class="input mono" id="l4P" inputmode="numeric" maxlength="5" value="${h(t?.publicPort || "")}" placeholder="25565" ${edit ? "disabled" : ""}></label>
+        <label class="field grow"><span>Target here</span><div class="row"><input class="input mono" id="l4H" value="${h(t?.targetHost || "127.0.0.1")}" spellcheck="false" style="flex:2"><input class="input mono" id="l4T" inputmode="numeric" maxlength="5" value="${h(t?.targetPort || "")}" placeholder="same" style="flex:1"></div></label></div>
+      <label class="field"><span>Name</span><input class="input" id="l4N" maxlength="60" value="${h(t?.name || "")}" placeholder="Minecraft"></label>
+      <div class="field"><span>Who can connect</span><div class="seg" id="l4A"><button type="button" data-v="public" class="${st.access === "public" ? "on" : ""}">Anyone</button><button type="button" data-v="allowlist" class="${st.access === "allowlist" ? "on" : ""}">Only these addresses</button></div></div>
+      <label class="field" id="l4AL" ${st.access === "allowlist" ? "" : "hidden"}><span>Addresses <span class="faint">(one per line: 203.0.113.7 or 203.0.113.0/24)</span></span><textarea class="input mono" id="l4L" rows="3">${h((t?.allow || []).join("\\n"))}</textarea></label>
+      <p class="faint small">Limits: ${h(d.maxSessions ?? "–")} at once, ${h(d.perIp ?? "–")} per address, ${h(d.newPerMin ?? "–")} new a minute${t?.kind === "udp" || st.kind === "udp" ? `, ${h(d.pps ?? "–")} packets a second` : ""}.</p>
+      <div class="err-msg" id="l4E"></div>
+      <div class="modal-actions">${edit ? '<button type="button" class="btn danger ghost" id="l4D">Delete</button><span class="spacer"></span>' : ""}<button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn primary" id="l4G">${edit ? "Save" : "Create"}</button></div>
+    </form>`, (sc) => {
+    const q = (id) => sc.querySelector(id);
+    const seg = (id, key, after) => q(id)?.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; st[key] = b.dataset.v; q(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); after?.(); });
+    seg("#l4K", "kind"); seg("#l4A", "access", () => { q("#l4AL").hidden = st.access !== "allowlist"; });
+    q("#l4D")?.addEventListener("click", async () => {
+      if (!confirm(`Delete ${t.name || `port ${t.publicPort}`}? The VPS stops listening on ${t.publicPort}.`)) return;
+      try { await api(`/__gate/api/tunnels/${t.port}`, { method: "DELETE" }); closeModal(); toast("Deleted"); loadL4(true); } catch (ex) { q("#l4E").textContent = ex.message; }
+    });
+    q("#l4F").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = { name: q("#l4N").value.trim(), targetHost: q("#l4H").value.trim() || "127.0.0.1", access: st.access,
+                     allow: st.access === "allowlist" ? q("#l4L").value.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean) : [] };
+      const tp = q("#l4T").value.trim(); if (tp) body.targetPort = Number(tp);
+      if (!edit) { body.kind = st.kind; body.publicPort = Number(q("#l4P").value.trim()); }
+      const b = q("#l4G"); b.disabled = true;
+      try {
+        const r = await api(edit ? `/__gate/api/tunnels/${t.port}` : "/__gate/api/tunnels", { method: edit ? "PATCH" : "POST", body: JSON.stringify(body) });
+        closeModal(); toast(edit ? "Saved" : `Listening at ${r.named || r.address || "the VPS"}`); loadL4(true);
+      } catch (ex) { q("#l4E").textContent = ex.message; b.disabled = false; }
+    });
+  });
+}
+
 // ------------------------------------------------------------------ the new-tunnel wizard
 // Three questions instead of a form: what goes online (what's running here, found for you), where it
 // answers (its address, on which domain), and who can open it. Then a look at all three and Create.
@@ -1568,7 +1649,7 @@ async function tunnelWizard() {
     if (st.step === 1) return `<h3>What should go online?</h3><p class="muted">Running on this machine right now. Pick one, or type another port or machine.</p>
       <div class="wz-grid">${st.ports == null ? '<div class="wz-wait"><span class="spin"></span> Looking at what is running…</div>' : st.ports.length ? st.ports.slice(0, 30).map(card).join("") : '<p class="muted small">Nothing is listening here that Burrow could publish.</p>'}</div>
       <div class="wz-hand"><span class="faint">Or by hand:</span><input class="input mono" id="wzHost" value="${h(st.host)}" placeholder="127.0.0.1" aria-label="Machine" spellcheck="false"><span class="faint">:</span><input class="input mono" id="wzPort" value="${h(st.port)}" placeholder="port" inputmode="numeric" maxlength="5" aria-label="Port"></div>
-      <div class="wz-other"><button type="button" class="wg-link" data-wz="clone">Clone a link instead</button>${pagesOn() ? '<button type="button" class="wg-link" data-wz="site">Add a Pages site</button>' : ""}</div>`;
+      <div class="wz-other"><button type="button" class="wg-link" data-act="l4-go">A game server or anything that isn't a website (TCP/UDP)</button><button type="button" class="wg-link" data-wz="clone">Clone a link instead</button>${pagesOn() ? '<button type="button" class="wg-link" data-wz="site">Add a Pages site</button>' : ""}</div>`;
     if (st.step === 2) return `<h3>Where should it answer?</h3><p class="muted">Its address. Leave it empty for ${h(wildNaming() ? "the port number" : "the default name")}.</p>
       <label class="field"><span>Address</span><div class="addr"><input class="input mono" id="wzSub" maxlength="40" value="${h(st.sub)}" placeholder="${h(S.mode === "domain" ? (wildNaming() ? String(st.port) : defaultLabel(st.port)) : "grafana")}" spellcheck="false" autocapitalize="none">${domainPick(st.domain).replace('id="fDomain"', 'id="wzDomain"')}</div></label>
       <div class="wz-addr mono">${h(addr())}</div>
@@ -2007,7 +2088,7 @@ P.on(document, "click", async (e) => {
                                           (p) => { if (p.self) go("integ", el.dataset.id); else window.open(p.url, "_blank", "noopener"); })) return;
     if (act === "open") go("detail", port);
     else if (act === "home") go("list");
-    else if (act === "tab") el.dataset.v === "x" ? go("x", el.dataset.id) : go(["forge", "addons", "shield", "machines", "uptime"].includes(el.dataset.v) ? el.dataset.v : "list");
+    else if (act === "tab") el.dataset.v === "x" ? go("x", el.dataset.id) : go(["forge", "addons", "shield", "machines", "uptime", "l4"].includes(el.dataset.v) ? el.dataset.v : "list");
     else if (act.startsWith("fl-")) await FLEET.click(el, act);
     else if (act === "bridge-check") loadBridge(true);
     else if (act === "bridge-ask") bridgeAsk();
@@ -2059,6 +2140,9 @@ P.on(document, "click", async (e) => {
     }
     else if (act === "new") tunnelWizard();
     else if (act === "up-add") upForm();
+    else if (act === "l4-new") l4Form();
+    else if (act === "l4-edit") l4Form((L4.data?.tunnels || []).find((t) => String(t.port) === el.dataset.port));
+    else if (act === "l4-go") { closeModal(); go("l4"); setTimeout(() => { if (L4.data?.vps) l4Form(); }, 600); }
     else if (act === "up-alerts") upAlerts();
     else if (act === "up-open") upDetail(el.dataset.id);
     else if (act === "up-edit") { closeModal(); upForm(UP.data?.monitors.find((m) => m.id === el.dataset.id)); }
@@ -2150,6 +2234,12 @@ P.on(document, "change", async (e) => {
     catch (ex) { hm.disabled = false; toast(ex.message); }
     return;
   }
+  const lt = e.target.closest('[data-act="l4-toggle"]');
+  if (lt) {
+    try { await api(`/__gate/api/tunnels/${lt.dataset.port}`, { method: "PATCH", body: JSON.stringify({ enabled: lt.checked }) }); toast(lt.checked ? "On" : "Off"); loadL4(true); }
+    catch (ex) { lt.checked = !lt.checked; toast(ex.message); }
+    return;
+  }
   const ut = e.target.closest('[data-act="up-toggle"]');
   if (ut) {
     try { await api(`/__gate/api/uptime/${encodeURIComponent(ut.dataset.id)}`, { method: "PATCH", body: JSON.stringify({ enabled: ut.checked }) }); toast(ut.checked ? "Watching it" : "Paused"); loadUptime(true); }
@@ -2190,7 +2280,7 @@ const K = { V, S, hooks, P, get app() { return app; }, $, h, api, go, render, dr
             downCards, loadDown, reachCard, pagesOn, isSite, panelCtx, wirePanels, loadPanels, siteRow, pagesCard, integCard, deskLinks, deskCard,
             addonHero, addonSteps, bridgePanel, adCard, foundRow, renderList0, card0, subtabs0, renderDetail0, renderInteg0, renderAddons0,
             renderAddon0, renderShield0, renderExt0, paint0, render0, transition0, spark0, bars0, lines0, toast0, tunnelForm, passwordForm,
-            confirmDelete, tunnelWizard, renderUptime0, renderUptime, loadUptime, upBadge, upRow, UP, fbPanel, intelBadge, shieldBadge, bulwark, zoneName, defaultLabel, previewText, accessSeg, pwFields, wildNaming, patternHtml,
+            confirmDelete, tunnelWizard, renderL40, renderL4, loadL4, L4, l4Form, renderUptime0, renderUptime, loadUptime, upBadge, upRow, UP, fbPanel, intelBadge, shieldBadge, bulwark, zoneName, defaultLabel, previewText, accessSeg, pwFields, wildNaming, patternHtml,
             AU, addonUpdCard, addonUpdClick, rootRun, rootChip, FLEET, distroLogo, distroLabel, chrome };
 applyExt("tunnels", await loadExt("tunnels"), K);
 
