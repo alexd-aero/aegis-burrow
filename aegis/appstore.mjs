@@ -15,6 +15,9 @@
 //   ${MEDIA_DIR} …          the install options the entry offers (folders, tokens)
 //   ${SECRET_X}             a random secret, generated once and kept in .env
 //
+// An entry may say "backup": {"stop": false} when it keeps no database a live
+// copy could tear (aegis/backups.mjs stops every other app while it copies it).
+//
 // Secrets are never written into compose.yml: Compose reads them from the
 // app's .env (mode 600) itself, so a plan shown in the browser, a log or a
 // backup of compose.yml never holds one.
@@ -192,6 +195,8 @@ export function checkEntry(raw) {
   if (typeof e.web.path !== "string" || !e.web.path.startsWith("/")) p.push("web.path starts with /");
   if (!e.arch.length || e.arch.some((a) => !ARCHES.includes(a))) p.push(`arch lists the CPUs it has images for: ${ARCHES.join(", ")}`);
   if (!Number.isInteger(e.minRam) || e.minRam < 32) p.push("minRam in MB");
+  // aegis/backups.mjs stops an app while its folder is copied, unless it says it holds nothing a live copy would tear
+  if (e.backup != null && !(isObj(e.backup) && (e.backup.stop === undefined || typeof e.backup.stop === "boolean"))) p.push("backup is {stop: true|false}");
   const keys = new Set();
   for (const o of e.options) {
     if (!isObj(o) || !KEY_RE.test(String(o.key || "")) || BUILTIN_VARS.includes(o.key) || SECRET_RE.test(o.key)) { p.push(`option key "${o?.key}"`); continue; }

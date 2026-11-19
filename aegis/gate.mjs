@@ -79,6 +79,7 @@ import { Updater } from "./updater.mjs";
 import { Uptime } from "./uptime.mjs";
 import { listIntegrations, getIntegration, publicView, forgeDesktops, forgeAction, addonView } from "./integrations.mjs";
 import { AppStore, appstoreRoute } from "./appstore.mjs";
+import { Backups, backupsRoute, fleetSsh } from "./backups.mjs";
 
 const settings = new Settings();
 const LISTEN = { host: "127.0.0.1", port: 4310, ...settings.get("listen") };
@@ -689,7 +690,7 @@ fleetAgents.listen();
 fleet.startBeat();
 const pack = new Pack({ settings, termix, log, tunnels, addon: { has: (id) => !!addons.load()[id]?.installed, install: (id, say) => installDefault(id, say) } });
 // Updates from GitHub, by hand or by itself (Settings → Updates)
-const updater = new Updater({ settings, log, exit: () => { burrow.stop(); serveo.stop(); try { uptime.stop(); } catch { /* not started yet */ } process.exit(0); } });
+const updater = new Updater({ settings, log, exit: () => { burrow.stop(); serveo.stop(); try { uptime.stop(); backups.stop(); } catch { /* not started yet */ } process.exit(0); } });
 // aegis/server.mjs put the version before back by itself: say so, once
 updater.onRolledBack = (b) => notify("aegis", { level: "critical", key: "rolled-back", title: `Aegis × Burrow ${b.failed} didn't start, so ${b.to} is back`,
   body: `v${b.failed} ${b.why || "failed"}. Aegis went back to v${b.to} by itself; everything you set up is as it was. v${b.failed} is held back from auto-update (Settings → Updates → Versions to allow it again).`,
@@ -1941,6 +1942,12 @@ async function handleApi(req, res, path, url) {
       let choice;
       try { choice = await unwrapSealed(body); } catch { return sendJson(res, 400, { error: "Secure handshake failed. Reload and try again." }); }
       return sendJson(res, 200, pack.run(choice));
+    }
+    // backups (aegis/backups.mjs): {status, json} too; 64 KB of body: ten targets fit
+    if (path === "/__gate/api/backups" || path.startsWith("/__gate/api/backups/")) {
+      const r = await backupsRoute(backups, { method: req.method, path: path.slice("/__gate/api/backups".length) || "/", query: url.searchParams,
+                                              readJson: async () => JSON.parse((await readBody(req, 65536)) || "{}"), audit: (event, extra) => audit(event, req, extra) });
+      return sendJson(res, r.status, r.json);
     }
     // the app store (aegis/appstore.mjs): its routes return {status, json}
     if (path === "/__gate/api/appstore" || path.startsWith("/__gate/api/appstore/")) {
@@ -3305,6 +3312,19 @@ async function relayRun(b) {
   return { id, setup: { ...setup, command: undefined } };
 }
 
+// ---------- backups (aegis/backups.mjs) ----------
+// The gate's own data and every App Store app, encrypted, to a disk, a linked
+// machine (over the fleet's SSH) or S3; on a schedule. Failures ring the bell.
+// The API is /__gate/api/backups… (handleApi) and /backups… on the control
+// socket (`aegis backups`); restoring the gate itself is the command line's job.
+const backups = new Backups({
+  dataDir: DATA, home: HOME, log, version: VERSION, appstore, fleet, sshRun: fleetSsh(fleet),
+  // an S3 endpoint can't be the gate's own ports on this machine, the same rule as uptime's checks
+  guard: uptimeGuard,
+  bell: { notify: (n) => notify("backups", n), resolve: (key) => noticeResolve("backups", key) },
+});
+if (process.env.AEGIS_BACKUPS !== "0") backups.start();
+
 async function relayRoute(method, path, readJson) {
   const ok = (json) => ({ status: 200, json });
   try {
@@ -3417,6 +3437,12 @@ burrow.listenControl(join(DATA, "control.sock"), async (method, path, readJson) 
     const u = new URL(path, "http://x");
     return await appstoreRoute(appstore, { method, path: u.pathname.slice("/appstore".length) || "/", query: u.searchParams, readJson,
                                            audit: (event, extra) => audit(event, null, { from: "command line", ...(extra || {}) }) });
+  }
+  // backups (aegis backups …): the same calls as the dashboard's
+  if (path === "/backups" || path.startsWith("/backups/") || path.startsWith("/backups?")) {
+    const u = new URL(path, "http://x");
+    return await backupsRoute(backups, { method, path: u.pathname.slice("/backups".length) || "/", query: u.searchParams, readJson,
+                                         audit: (event, extra) => audit(event, null, { from: "command line", ...(extra || {}) }) });
   }
   if (path === "/keys" || path.startsWith("/keys/")) {
     try {
@@ -3599,7 +3625,7 @@ burrow.listenControl(join(DATA, "control.sock"), async (method, path, readJson) 
   if (xc) return extRoute(xc[1], xc[2] || "/", method, new URLSearchParams(), readJson, "control");
   return null;
 });
-for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { relayLink.stop(); burrow.stop(); serveo.stop(); devices.stop(); apiKeys.stop(); uptime.stop(); mdns.stop(); process.exit(0); });
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { relayLink.stop(); burrow.stop(); serveo.stop(); devices.stop(); apiKeys.stop(); uptime.stop(); backups.stop(); mdns.stop(); process.exit(0); });
 
 const LOCAL_URL = `${TLS ? "https" : "http"}://${LISTEN.host === "0.0.0.0" || LISTEN.host === "::" ? "127.0.0.1" : LISTEN.host}:${LISTEN.port}`;
 // data/runtime.json: where it answers right now (bin/aegis prints these)
