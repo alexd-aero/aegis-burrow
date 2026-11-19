@@ -10,7 +10,7 @@ import { createServer, request } from "node:http";
 import { randomBytes } from "node:crypto";
 import { Domains } from "../burrow/domains.mjs";
 import { TunnelManager } from "../burrow/tunnels.mjs";
-import { sign, verify, startAgent } from "../relay/agent.mjs";
+import { sign, verify, startAgent, VERSION } from "../relay/agent.mjs";
 
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
 const managers = [];
@@ -182,7 +182,8 @@ test("agent 1.8: manual zones get on-demand sites and the ask, which asks home s
     assert.equal((await askIt("jelly.other.net")).status, 200);
     assert.equal(asked.length, 2);
     const st = JSON.parse((await get(ctl, "/status", signed("GET", "/status"))).body);
-    assert.deepEqual([st.manual, st.ask, st.features.includes("manual"), st.version], [[".other.net", ".apps.other.net"], "ours", true, "1.8.0"]);
+    assert.deepEqual([st.manual, st.ask, st.features.includes("manual"), st.version], [[".other.net", ".apps.other.net"], "ours", true, VERSION]);
+    assert.ok(VERSION.split(".").map(Number).reduce((a, x) => a * 1000 + x, 0) >= 1008000, "manual zones came with 1.8");
 
     // a restart keeps them; the last one gone takes the ask out again
     agent.close(); await new Promise((r) => setTimeout(r, 50));

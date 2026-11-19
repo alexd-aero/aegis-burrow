@@ -27,6 +27,20 @@
 // access is "login" (the Aegis login, the default), "password" (its own
 // password; Burrow keeps only a scrypt hash) or "public".
 //   DELETE /tunnels/PORT
+//
+// Raw TCP and UDP (burrow/l4.mjs), through your VPS: the same routes, PORT being the key it got (70001…)
+//   POST   /tunnels                  {kind: "tcp"|"udp", publicPort, targetHost?, targetPort?, name?, sub?,
+//                                     access: "public"|"allowlist", allow?: ["203.0.113.0/24", …],
+//                                     limits?: {maxSessions, perIp, newPerMin, pps}} -> summary
+//                                     (no login is possible for raw TCP/UDP: "login" and "password" are refused, saying so)
+//   PATCH  /tunnels/KEY              any of those but kind, and {enabled, resetStats}
+//   GET    /tunnels/KEY              the summary, with clientList (who connected) and the note on access
+//   GET    /tunnels/l4               {tunnels: [summary…], vps, agent, link, defaults, note}
+//   GET /tunnels lists them under "l4" (never among "tunnels", which are websites). A summary:
+//     {port, kind, name, sub, enabled, publicPort, targetHost, targetPort, target, address: "<vps>:<publicPort>",
+//      named: "<sub>.<zone>:<publicPort>" | null, addresses, access, allow, limits,
+//      listener: {state: listening|starting|error|pending|off, error, open, conns, refused, limited, offline, dropped, bytesIn, bytesOut, last},
+//      live: {open, total, bytesIn, bytesOut, failed, dropped, last, peers}}
 //   POST   /tunnels/PORT/kick        {ip?}: drop live connections (one client, or all)
 //   GET    /tunnels/PORT/favicon     the target's icon
 //   GET    /ports                    listening ports worth publishing
@@ -86,7 +100,7 @@ export class Burrow {
     this.shield = new Shield({
       dataDir, log: this.log,
       remote: (ip, { probe }) => checkIp(ip, { light: true, probe, deadline: 0 }),
-      onBan: (ip) => { for (const port of this.tunnels.tunnels.keys()) this.tunnels.kick(port, ip); },
+      onBan: (ip) => { for (const port of [...this.tunnels.tunnels.keys(), ...this.tunnels.l4.keys()]) this.tunnels.kick(port, ip); },
     });
     // an addon may take the shield's place (Bulwark: its guard runs inside the gate); then its lists answer
     this.guardExt = null;
@@ -121,7 +135,7 @@ export class Burrow {
   status() {
     const t = this.tunnels.list();
     return { engine: "burrow", version: this.version, on: this.on, mode: this.tunnels.mode, pattern: this.tunnels.pattern(),
-             tunnels: t.length, enabled: t.filter((x) => x.enabled).length,
+             tunnels: t.length, enabled: t.filter((x) => x.enabled).length, l4: this.tunnels.l4.size,
              mainHost: this.settings.get("domain")?.mainHost || null, cloudflared: !!this.cloudflare.bin() };
   }
 
@@ -140,7 +154,9 @@ export class Burrow {
     // a tunnel's fallback on the relay VPS (burrow/standby.mjs, wired by Aegis)
     if (this.standby && /^\/tunnels\/\d+\/fallback/.test(path)) { const r = await this.standby.route(method, path, readJson); if (r) return r; }
     const T = this.tunnels;
-    if (path === "/tunnels" && method === "GET") return ok({ tunnels: T.list(), now: Date.now(), mode: T.mode, pattern: T.pattern(), domains: T.domainChoices() });
+    if (path === "/tunnels" && method === "GET") return ok({ tunnels: T.list(), l4: T.listL4(), now: Date.now(), mode: T.mode, pattern: T.pattern(), domains: T.domainChoices() });
+    // raw TCP and UDP through the VPS, and how that way is doing
+    if (path === "/tunnels/l4" && method === "GET") return ok({ tunnels: T.listL4(), ...T.l4Status(), now: Date.now() });
     if (path === "/tunnels" && method === "POST") {
       const spec = await readJson();
       if (spec.site && !this.sitesAllowed()) {
@@ -310,7 +326,8 @@ export class Burrow {
       this.note(id, this.on ? "switched Burrow on" : "switched Burrow off");
       return { status: 200, json: this.status() };
     }
-    const before = method === "DELETE" || method === "PATCH" ? this.tunnels.get(Number(path.split("/")[2])) : null;
+    const key = Number(path.split("/")[2]);
+    const before = method === "DELETE" || method === "PATCH" ? this.tunnels.get(key) || this.tunnels.l4.get(key) : null;
     const r = await this.handle(method, path, readJson);
     if (!r) return null;
     if (r.status === 200 && method !== "GET") {

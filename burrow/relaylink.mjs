@@ -37,9 +37,16 @@
 //              older agent's Date header does too), and this machine signs and
 //              checks in the agent's time from then on (skew), so a VPS whose
 //              clock drifted keeps working until relaydoctor.mjs sets it right.
+//   tcp, udp   raw TCP and UDP tunnels (agent 1.9+, burrow/l4.mjs, relay/l4.mjs):
+//              the agent learns their public ports over the control API (POST /l4)
+//              and carries their traffic home over one stream that this machine
+//              opens through the same -L forward, as an upgraded control call
+//              (GET /l4/link, signed). No new forward, nothing new for sshd.
 //   updates    an agent older than this Aegis's (relay/agent.mjs) is sent the
 //              new one over the link (1.1 and later take it by themselves; 1.0
-//              needs the install command once more).
+//              needs the install command once more). What's sent, and what the
+//              installer writes, is one file: agentCode() inlines relay/l4.mjs,
+//              since an agent that updates itself only ever takes agent.mjs.
 
 import { spawn, execFileSync } from "node:child_process";
 import { createServer as netServer } from "node:net";
@@ -51,10 +58,28 @@ import { isIP } from "node:net";
 import { randomBytes, X509Certificate } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { sign, verify, visitorPage, previewToken, VERSION as AGENT_VERSION } from "../relay/agent.mjs";
+import { dialAgent } from "./l4.mjs";
 
 export { sign, verify, visitorPage, previewToken, AGENT_VERSION };
 const newer = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
 const AGENT_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "relay", "agent.mjs");
+const L4_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "relay", "l4.mjs");
+const L4_IMPORT = /^import \{[^}\n]*\} from "\.\/l4\.mjs";\n/m;
+
+// The agent as it's shipped: relay/agent.mjs with relay/l4.mjs in place of its
+// import, so it stays one file (the installer writes one, and /update takes one).
+// Its exports stay exports, and its own imports are legal where they land (an
+// import is hoisted from anywhere at a module's top level). It must parse as it
+// is: a name the two files share would not, and the agent refuses an update that
+// doesn't (node --check), so a clash costs an update, never a running relay.
+export function agentCode() {
+  const main = readFileSync(AGENT_FILE, "utf8");
+  if (main.match(new RegExp(L4_IMPORT.source, "gm"))?.length !== 1) throw new Error("relay/agent.mjs should import relay/l4.mjs exactly once");
+  if (/from "\.\//.test(main.replace(L4_IMPORT, ""))) throw new Error("relay/agent.mjs imports another file of its own: the shipped agent is one file");
+  const l4 = readFileSync(L4_FILE, "utf8");
+  if (/from "\.\.?\//.test(l4)) throw new Error("relay/l4.mjs must not import files of its own");
+  return main.replace(L4_IMPORT, () => `// ---------------- relay/l4.mjs, inlined (burrow/relaylink.mjs agentCode) ----------------\n${l4.trimEnd()}\n// ---------------- end of relay/l4.mjs ----------------\n`);
+}
 const TOKEN_MS = 30 * 60e3;
 const HOST_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const freePort = () => new Promise((res, rej) => { const s = netServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); s.on("error", rej); });
@@ -125,7 +150,7 @@ export class RelayLink {
   script(t, { base }) {
     if (!this.tokenOk(t)) return null;
     const pub = this.ensureSshKey(), S = this.state, suffix = S.token.suffix;
-    const agent = readFileSync(AGENT_FILE, "utf8");
+    const agent = agentCode();
     const cfg = { key: S.key, suffix, upstreamPort: S.remotePort, controlPort: S.controlPort, httpPort: S.httpPort, certDir: "/etc/aegis-relay/certs" };
     return installScript({ cfg, pub, agent, base, token: t, remotePort: S.remotePort, controlPort: S.controlPort });
   }
@@ -320,6 +345,22 @@ export class RelayLink {
       return r;
     } catch (e) { if (/full/.test(e.message)) return full(); throw e; }
   }
+  // raw TCP and UDP (agent 1.9+): the table in full ({tunnels, reserved}) -> {home, listeners}
+  async syncL4(table) {
+    if (this.link.state !== "up") throw new Error(`the link to ${this.state.vps?.host || "your VPS"} isn't up`);
+    if (!this.can("l4")) throw new Error(`the agent on ${this.state.vps.host} is ${this.agent?.version || "too old"}: TCP and UDP tunnels need ${AGENT_VERSION}`);
+    const r = await this.control("POST", "/l4", table);
+    this.agent = { ...(this.agent || {}), l4: { home: r.home?.state || null, listeners: Object.keys(r.listeners || {}).length } };
+    return r;
+  }
+  l4Status() { return this.control("GET", "/l4"); }
+  // is a port free on the VPS for a tunnel? -> {free, why?, tunnel?}
+  probeL4(kind, port) { return this.control("POST", "/l4/probe", { kind, port }); }
+  // the stream the TCP and UDP tunnels' traffic comes home on: an upgraded control call
+  dialL4() {
+    if (!this.localCtl || !this.configured() || this.link.state !== "up") return Promise.reject(new Error("the link to your VPS isn't up"));
+    return dialAgent({ port: this.localCtl, sign: (method, url) => sign(this.keyBuf(), { host: "agent", ip: "-", method, url, ts: this.agentNow() }) });
+  }
   // the VPS into Machines: its agent runs the link script as root (-> {ok, code, out})
   async linkMachine(script) {
     if (this.link.state !== "up" || !this.can("fleet")) throw new Error(`the agent on ${this.state.vps?.host} is ${this.agent?.version || "not linked"}: it needs 1.4 for this`);
@@ -338,7 +379,7 @@ export class RelayLink {
   async updateAgent() {
     if (this.link.state !== "up" || this.outdated() !== "update") return null;
     const from = this.agent.version;
-    const r = await this.control("POST", "/update", { code: readFileSync(AGENT_FILE, "utf8"), version: AGENT_VERSION });
+    const r = await this.control("POST", "/update", { code: agentCode(), version: AGENT_VERSION });
     this.log(`relay: updating the agent on ${this.state.vps.host} from ${from} to ${AGENT_VERSION}`);
     for (let i = 0; i < 30; i++) {
       await new Promise((res) => setTimeout(res, 1000));
@@ -361,7 +402,7 @@ export class RelayLink {
     const S = this.state;
     return { configured: this.configured(), vps: S.vps, installed: S.installed, link: this.link,
              agent: this.agent ? { version: this.agent.version, mode: this.agent.mode, cert: this.agent.cert, zones: this.agent.zones || null, manual: this.agent.manual || null, ask: this.agent.ask || null, features: this.agent.features || [],
-                                   stats: this.agent.stats, at: this.agent.at, outdated: this.outdated() } : null,
+                                   stats: this.agent.stats, l4: this.agent.l4 || null, at: this.agent.at, outdated: this.outdated() } : null,
              pending: S.token ? { host: S.token.host, port: S.token.port, expires: S.token.exp } : null, agentVersion: AGENT_VERSION,
              checked: this.checked, machine: this.machine(), clock: this.clock ? { ...this.clock, used: this.skew } : null };
   }
