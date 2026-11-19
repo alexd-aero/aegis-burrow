@@ -6,6 +6,7 @@ import { $, h, api, post, toast, ICONS, updateBanner, freshUpdate, notices, dash
 import { askWhere } from "./fleet.js";
 import { page } from "./core/pages.js";
 import { loadExt, applyExt } from "./core/ext.js";
+import * as WG from "./widgets.js";
 
 let opts = $("#opts"), extra = $("#extra");          // a theme's router puts new ones in when Home comes back (P.mount)
 const P = page("home");
@@ -134,6 +135,9 @@ async function render() {
   try { me = S.me = await api("/__gate/api/me"); } catch (e) { opts.innerHTML = `<p class="muted">${h(e.message)}</p>`; return; }
   const home = me.home || {};
   V.greet(home.greeting || "Unlocked");
+  // the widgets: started once per visit to Home, told about new settings after that
+  const wbox = widgetBox();
+  if (S.wgBox !== wbox) { S.wgBox = wbox; WG.start({ box: wbox, me, alive: P.alive }); } else if (!S.draft) WG.setPrefs(home.widgets || null, me);
   $("#tagline").textContent = home.tagline || "Where to?";
   document.body.dataset.bg = home.background || "grid";
   if (!document.querySelector(".upd-banner")) updateBanner(me, V.anchor());
@@ -185,9 +189,24 @@ async function render() {
 }
 
 // ------------------------------------------------------------------ customize
+// Where the widgets go: the page's own box, or one put in before the tiles (a theme's Home may not have it)
+function widgetBox() {
+  let box = $("#widgets");
+  if (!box) {
+    box = document.createElement("section");
+    box.id = "widgets";
+    const before = $("#appsK") || opts;
+    before.parentElement.insertBefore(box, before);
+  }
+  box.classList.add("widgets");
+  return box;
+}
+
 function draft() {
   const me = S.me, home = me.home || {};
+  const w = home.widgets || {};
   return {
+    wOn: w.on || WG.WIDGETS.map(([id]) => id), weather: w.weather || null, units: w.weather?.units || "c",
     greeting: home.greeting || "", tagline: home.tagline || "", cols: colsOf(home), background: home.background || "grid",
     showBanners: home.showBanners !== false, links: (home.links || []).map((l) => ({ ...l })),
     tiles: arranged(me, home).map((t) => ({ id: t.id, title: t.title, text: t.text, hidden: t.hidden, link: !!t.link,
@@ -226,6 +245,11 @@ function panel() {
       ${V.bgField(d)}
       <label class="row cz-check"><span class="switch"><input type="checkbox" id="czBanners" ${d.showBanners ? "checked" : ""}><i></i></span><span>Suggestions under the tiles</span></label>
     </div>
+    <div class="cz-k">Widgets <span class="faint">what Home shows above the tiles</span></div>
+    <div class="cz-wg">${WG.WIDGETS.map(([id, name, text]) => `<label class="cz-wgo"><span class="switch"><input type="checkbox" data-wgon="${id}" ${d.wOn.includes(id) ? "checked" : ""}><i></i></span>
+      <span><b>${h(name)}</b><span class="faint small">${h(text)}</span></span></label>`).join("")}</div>
+    <div class="row flexwrap cz-wgx"><div class="field"><span>Temperature</span>${segOf("units", d.units, [["c", "°C"], ["f", "°F"]])}</div>
+      <p class="muted small">${d.weather ? `Weather for <b>${h(d.weather.name)}</b>. Change the place on the weather widget.` : "Pick the weather's place on the widget itself."}</p></div>
     <div class="cz-k">Tiles <span class="faint">order, names, what shows</span></div>
     <div class="cz-list">${d.tiles.map(row).join("")}</div>
     <button type="button" class="btn sm" data-cz="add">${LINK} Add a link tile</button>
@@ -255,6 +279,7 @@ function readInputs() {
   d.greeting = m.querySelector("#czGreet")?.value ?? d.greeting;
   d.tagline = m.querySelector("#czTag")?.value ?? d.tagline;
   d.showBanners = m.querySelector("#czBanners")?.checked ?? d.showBanners;
+  if (m.querySelector("[data-wgon]")) d.wOn = WG.WIDGETS.map(([id]) => id).filter((id) => m.querySelector(`[data-wgon="${id}"]`)?.checked);
   m.querySelectorAll(".cz-row").forEach((r) => {
     const t = d.tiles[Number(r.dataset.i)];
     const v = (f) => r.querySelector(`[data-f="${f}"]`)?.value;
@@ -275,6 +300,7 @@ async function save() {
   const bad = d.links.find((l) => !/^(https?:\/\/\S+|\/\S*)$/.test(l.url || ""));
   if (bad) { toast(`"${bad.title}" needs an address (https://… or /path)`); return; }
   const home = { greeting: d.greeting, tagline: d.tagline, cols: d.cols, background: d.background, showBanners: d.showBanners,
+                 widgets: { on: d.wOn, weather: d.weather ? { ...d.weather, units: d.units } : null },
                  order: d.tiles.map((t) => t.id), hidden: d.tiles.filter((t) => t.hidden).map((t) => t.id), titles, texts, links: d.links };
   try { await post("/__gate/api/prefs", { home }); if (S.me) S.me.home = { ...(S.me.home || {}), ...home }; closePanel(); toast("Dashboard saved"); render(); }
   catch (e) { toast(e.message); }
@@ -334,7 +360,7 @@ const K = { V, S, hooks, P, get opts() { return opts; }, get extra() { return ex
 applyExt("home", await loadExt("home"), K);
 
 // a theme's router brings Home back: its new elements, painted fresh
-P.onLeave(() => { clearTimeout(S.again); closePanel(); for (const f of hooks.leave) f(); });
+P.onLeave(() => { clearTimeout(S.again); closePanel(); WG.stop(); S.wgBox = null; for (const f of hooks.leave) f(); });
 P.mount(() => {
   opts = $("#opts"); extra = $("#extra"); S.freshAsked = false;
   for (const f of hooks.mount) f();

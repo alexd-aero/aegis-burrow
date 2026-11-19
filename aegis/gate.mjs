@@ -71,6 +71,7 @@ import { AgentHub } from "./fleet-agent.mjs";
 import { CATALOG as FLEET_APPS, install as fleetInstall, swap as fleetSwap, transfer as fleetTransfer, moveGate as fleetMoveGate, toTermix,
          standbyOn, standbyOff, standbyRefresh, takeover, takeoverNotice } from "./fleet-ops.mjs";
 import { Pack } from "./pack.mjs";
+import { Widgets } from "./widgets.mjs";
 import { Updater } from "./updater.mjs";
 import { listIntegrations, getIntegration, publicView, forgeDesktops, forgeAction, addonView } from "./integrations.mjs";
 
@@ -239,7 +240,7 @@ const PUBLIC = join(APP, "public");
 const FILES = {};
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 for (const f of ["login.html", "setup.html", "unlock.html", "home.html", "tunnels.html", "settings.html", "welcome.html",
-                 "login.js", "common.js", "home.js", "tunnels.js", "settings.js", "welcome.js", "distros.js", "fleet.js", "themes.js", "devkeys.js", "sso.js", "ui.css", "login.css",
+                 "login.js", "common.js", "home.js", "tunnels.js", "settings.js", "welcome.js", "distros.js", "fleet.js", "themes.js", "devkeys.js", "sso.js", "widgets.js", "ui.css", "login.css",
                  "core/host.js", "core/host.css", "core/pages.js", "core/ext.js",
                  "logos/aegis.svg", "logos/aegis-burrow.svg", "logos/burrow.svg", "logos/termix.svg", "logos/forge.svg", "logos/weft.svg", "logos/burrow-pages.svg", "logos/bulwark.svg"]) {
   FILES[f] = readFileSync(join(PUBLIC, f));
@@ -637,6 +638,8 @@ const fleet = new Fleet({
   dashboards: () => [...dashboards(null).map((d) => d.host), ...(serveo.host() ? [serveo.host()] : []),
                      ...(settings.get("extraHosts") || []), ...localAddrs, "localhost", "127.0.0.1"],
 });
+// Home's widgets read this machine and the linked ones (aegis/widgets.mjs)
+const widgets = new Widgets({ log, fleet });
 // linked machines' agents: the way in when SSH can't reach them directly (aegis/fleet-agent.mjs)
 const fleetAgents = new AgentHub({ fleet, log,
   sock: join(process.env.XDG_RUNTIME_DIR || tmpdir(), `aegis-fleet-${process.getuid?.() ?? 0}-${createHash("sha256").update(HOME).digest("hex").slice(0, 10)}.sock`) });
@@ -1662,13 +1665,26 @@ function cleanHome(h) {
     hidden: (Array.isArray(h.hidden) ? h.hidden : []).map(id).filter(Boolean).slice(0, 60),
     titles: map(h.titles, 60), texts: map(h.texts, 160), links,
     showBanners: h.showBanners !== false,
+    widgets: cleanWidgets(h.widgets),
   };
+}
+// Home's widgets: which show, in what order, and the place for the weather
+const WIDGET_IDS = ["weather", "machine", "storage", "network", "machines"];
+function cleanWidgets(w) {
+  if (!w || typeof w !== "object") return { on: WIDGET_IDS.slice(), weather: null };
+  const on = (Array.isArray(w.on) ? w.on : WIDGET_IDS).filter((x, i, a) => WIDGET_IDS.includes(x) && a.indexOf(x) === i);
+  const p = w.weather, lat = Number(p?.lat), lon = Number(p?.lon);
+  const weather = p && Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+    ? { name: str(p.name, 80) || `${lat.toFixed(2)}, ${lon.toFixed(2)}`, lat: Math.round(lat * 1e4) / 1e4, lon: Math.round(lon * 1e4) / 1e4, units: p.units === "f" ? "f" : "c" }
+    : null;
+  return { on, weather };
 }
 
 function savePrefs(p) {
   const patch = {};
   if ("title" in p) patch.title = str(p.title, 40) || "Aegis";
-  if ("home" in p) patch.home = p.home === null ? null : cleanHome(p.home);
+  // a save that doesn't mention the widgets (Customize's tiles, an older page) keeps them as they were
+  if ("home" in p) patch.home = p.home === null ? null : cleanHome(p.home && !("widgets" in p.home) ? { ...p.home, widgets: (settings.get("home") || {}).widgets } : p.home);
   if ("login" in p) patch.login = { subtitle: str(p.login?.subtitle, 40) || "Secure channel" };
   if ("sessionDays" in p) patch.sessionDays = Math.max(1, Math.min(365, Math.round(Number(p.sessionDays) || 30)));
   if ("lockout" in p) patch.lockout = { attempts: Math.max(3, Math.min(50, Math.round(Number(p.lockout?.attempts) || 5))),
@@ -1953,6 +1969,19 @@ async function handleApi(req, res, path, url) {
     if (path === "/__gate/api/termix" && req.method === "GET") return sendJson(res, 200, await termix.status());
     if (path === "/__gate/api/termix/install" && req.method === "POST") return sendJson(res, 200, termix.install());
     if (path === "/__gate/api/termix/remove" && req.method === "POST") return sendJson(res, 200, await termix.remove());
+
+    // Home's widgets: this machine, its disks and network, linked machines, the weather
+    if (path === "/__gate/api/widgets" && req.method === "GET") return sendJson(res, 200, widgets.snapshot());
+    if (path === "/__gate/api/widgets/weather" && req.method === "GET") {
+      const saved = (settings.get("home") || {}).widgets?.weather || {};
+      const q = url.searchParams, place = q.has("lat") ? { lat: q.get("lat"), lon: q.get("lon"), units: q.get("units") || saved.units } : saved;
+      try { return sendJson(res, 200, { place: q.has("lat") ? null : saved.name ? saved : null, ...(await widgets.weather(place)) }); }
+      catch (e) { return sendJson(res, 400, { error: e.message }); }
+    }
+    if (path === "/__gate/api/widgets/places" && req.method === "GET") {
+      try { return sendJson(res, 200, { places: await widgets.geocode(url.searchParams.get("q")) }); }
+      catch (e) { return sendJson(res, 502, { error: e.message }); }
+    }
 
     // machines
     if (path === "/__gate/api/fleet" && req.method === "GET") return sendJson(res, 200, fleetListing());

@@ -1,0 +1,223 @@
+// Home's widgets: the weather where you are, this machine (CPU, memory, temperature,
+// uptime), its disks, its network, and your linked machines. The gate reads all of it
+// (aegis/widgets.mjs); this draws it and keeps it fresh every few seconds while Home is
+// on screen. Which widgets show and the weather's place: Customize (home.widgets).
+import { $, h, api, post, toast } from "./common.js";
+
+export const WIDGETS = [
+  ["weather", "Weather", "Now, the next hours and the week, where you are"],
+  ["machine", "This machine", "CPU, memory, temperature, uptime"],
+  ["storage", "Storage", "Every disk and how full it is"],
+  ["network", "Network", "What's going in and out right now"],
+  ["machines", "Linked machines", "Your other machines at a glance"],
+];
+export const W = { snap: null, weather: null, wErr: null, timer: null, wTimer: null, box: null, prefs: null, searching: false, places: null, alive: () => true };
+
+// ------------------------------------------------------------------ numbers people read
+const KB = 1024;
+export const fmtBytes = (n, d = 1) => n == null ? "–" : n < KB ? `${Math.round(n)} B` : n < KB ** 2 ? `${(n / KB).toFixed(d)} KB` : n < KB ** 3 ? `${(n / KB ** 2).toFixed(d)} MB` : n < KB ** 4 ? `${(n / KB ** 3).toFixed(d)} GB` : `${(n / KB ** 4).toFixed(d)} TB`;
+export const fmtRate = (n) => n == null ? "–" : n * 8 < 1e3 ? `${Math.round(n * 8)} b/s` : n * 8 < 1e6 ? `${(n * 8 / 1e3).toFixed(1)} Kb/s` : n * 8 < 1e9 ? `${(n * 8 / 1e6).toFixed(1)} Mb/s` : `${(n * 8 / 1e9).toFixed(2)} Gb/s`;
+export const fmtUptime = (s) => { if (s == null) return "–"; const d = Math.floor(s / 86400), hr = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d}d ${hr}h` : hr ? `${hr}h ${m}m` : `${m}m`; };
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : null);
+const level = (p, warn = 80, bad = 92) => (p == null ? "" : p >= bad ? "bad" : p >= warn ? "warn" : "ok");
+const tempLevel = (t) => (t == null ? "" : t >= 80 ? "bad" : t >= 68 ? "warn" : "ok");
+
+// a line through the last minutes (values 0..1, or scaled to their own max)
+export function sparkPath(vals, { w = 200, hgt = 36, max = null } = {}) {
+  const v = vals.map((x) => (x == null ? null : x)), top = max ?? Math.max(1e-9, ...v.filter((x) => x != null));
+  const pts = v.map((x, i) => (x == null ? null : [(i / Math.max(1, v.length - 1)) * w, hgt - (Math.min(x, top) / top) * (hgt - 3) - 1.5])).filter(Boolean);
+  if (pts.length < 2) return { line: "", area: "" };
+  const line = pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+  return { line, area: `${line} L${pts[pts.length - 1][0].toFixed(1)} ${hgt} L${pts[0][0].toFixed(1)} ${hgt} Z` };
+}
+function spark(vals, cls, opts) {
+  const p = sparkPath(vals, opts);
+  return p.line ? `<svg class="wg-spark ${cls}" viewBox="0 0 ${opts?.w || 200} ${opts?.hgt || 36}" preserveAspectRatio="none" aria-hidden="true"><path class="a" d="${p.area}"/><path class="l" d="${p.line}" vector-effect="non-scaling-stroke"/></svg>` : `<div class="wg-spark-empty"></div>`;
+}
+// a ring for a percentage
+function ring(p, cls) {
+  const r = 26, c = 2 * Math.PI * r, f = p == null ? 0 : Math.max(0, Math.min(100, p)) / 100;
+  return `<svg class="wg-ring ${cls}" viewBox="0 0 64 64" aria-hidden="true"><circle class="t" cx="32" cy="32" r="${r}"/><circle class="v" cx="32" cy="32" r="${r}" style="stroke-dasharray:${(c * f).toFixed(1)} ${c.toFixed(1)}"/></svg>`;
+}
+const bar = (p, cls = "") => `<div class="wg-bar ${cls}"><i style="width:${p == null ? 0 : Math.max(1.5, Math.min(100, p))}%"></i></div>`;
+
+// ------------------------------------------------------------------ weather
+const WORDS = { 0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Overcast", 45: "Fog", 48: "Freezing fog", 51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle",
+  56: "Freezing drizzle", 57: "Freezing drizzle", 61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Freezing rain", 67: "Freezing rain", 71: "Light snow", 73: "Snow",
+  75: "Heavy snow", 77: "Snow grains", 80: "Showers", 81: "Showers", 82: "Heavy showers", 85: "Snow showers", 86: "Snow showers", 95: "Thunderstorm", 96: "Thunderstorm, hail", 99: "Thunderstorm, hail" };
+const kind = (code) => code === 0 ? "clear" : code <= 2 ? "partly" : code === 3 ? "cloud" : code <= 48 ? "fog" : code <= 57 ? "drizzle" : code <= 67 || (code >= 80 && code <= 82) ? "rain" : code <= 77 || code >= 85 && code <= 86 ? "snow" : "storm";
+const SVG = (inner) => `<svg viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+const SUN = '<circle class="sun" cx="24" cy="24" r="8"/><path class="sun" d="M24 6v4M24 38v4M6 24h4M38 24h4M11.3 11.3l2.8 2.8M33.9 33.9l2.8 2.8M11.3 36.7l2.8-2.8M33.9 14.1l2.8-2.8"/>';
+const MOON = '<path class="moon" d="M30 9a14 14 0 1 0 9 22 11 11 0 0 1-9-22Z"/>';
+const CLOUD = (y = 0) => `<path class="cloud" d="M15 ${36 + y}h19a7 7 0 0 0 .6-14 10 10 0 0 0-19.2 2.6A6 6 0 0 0 15 ${36 + y}Z"/>`;
+export function weatherIcon(code, day = true) {
+  const k = kind(code);
+  if (k === "clear") return SVG(day ? SUN : MOON);
+  if (k === "partly") return SVG(`<g transform="translate(-6 -6) scale(.8)">${day ? SUN : MOON}</g>${CLOUD(2)}`);
+  if (k === "cloud") return SVG(CLOUD(0));
+  if (k === "fog") return SVG(`${CLOUD(-6)}<path class="fog" d="M10 36h28M14 41h20"/>`);
+  if (k === "drizzle" || k === "rain") return SVG(`${CLOUD(-5)}<path class="rain" d="${k === "rain" ? "M17 35l-2 6M24 35l-2 6M31 35l-2 6" : "M18 36l-1 3M25 36l-1 3M32 36l-1 3"}"/>`);
+  if (k === "snow") return SVG(`${CLOUD(-5)}<path class="snow" d="M17 37v4M15 39h4M24 37v4M22 39h4M31 37v4M29 39h4"/>`);
+  return SVG(`${CLOUD(-5)}<path class="bolt" d="M25 33l-5 7h5l-3 6"/>`);
+}
+const deg = (t) => (t == null ? "–" : `${Math.round(t)}°`);
+const hourOf = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString([], { hour: "numeric" }); };
+const clockOf = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); };
+const agoOf = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : `${m} min ago`; };
+const dayOf = (iso, i) => (i === 0 ? "Today" : new Date(iso + "T12:00").toLocaleDateString([], { weekday: "short" }));
+
+function weatherBody() {
+  const place = W.prefs?.weather;
+  if (!place || W.searching) return placePicker(place);
+  if (W.wErr && !W.weather) return `<p class="muted small">${h(W.wErr)}</p><button type="button" class="btn sm" data-wg="place">Pick another place</button>`;
+  const x = W.weather;
+  if (!x) return '<div class="wg-wait"><span class="spin"></span></div>';
+  const n = x.now, today = x.days[0] || {};
+  return `<div class="wx-now">
+      <div class="wx-ico k-${kind(n.code)}${n.day ? "" : " night"}">${weatherIcon(n.code, n.day)}</div>
+      <div class="wx-t"><b>${deg(n.temp)}</b><span>${h(WORDS[n.code] || "")}</span></div>
+      <div class="wx-meta"><span>Feels ${deg(n.feels)}</span><span>H ${deg(today.hi)} · L ${deg(today.lo)}</span><span>${h(Math.round(n.wind ?? 0))} ${x.units === "f" ? "mph" : "km/h"} · ${h(n.humidity ?? "–")}%</span></div>
+    </div>
+    <div class="wx-hours">${x.hours.slice(0, 8).map((hr) => `<div><span>${h(hourOf(hr.t))}</span>${weatherIcon(hr.code, true)}<b>${deg(hr.temp)}</b>${hr.pop ? `<i>${hr.pop}%</i>` : "<i></i>"}</div>`).join("")}</div>
+    <div class="wx-days">${x.days.slice(0, 6).map((d, i) => `<div><span>${h(dayOf(d.t, i))}</span>${weatherIcon(d.code, true)}<b>${deg(d.hi)}</b><em>${deg(d.lo)}</em></div>`).join("")}</div>
+    <div class="wg-foot wx-foot"><span>${today.sunrise ? `↑ ${h(clockOf(today.sunrise))} · ↓ ${h(clockOf(today.sunset))}` : ""}${today.pop != null ? ` · rain ${today.pop}%` : ""}</span><span>Open-Meteo · ${h(agoOf(x.at))}</span></div>`;
+}
+function placePicker(place) {
+  return `<form class="wx-pick" data-wg-form="place" autocomplete="off">
+      <p class="muted small">${place ? "Another place for the weather:" : "Where are you? The weather for a town or city, through this machine."}</p>
+      <div class="row"><input class="input" id="wxQ" placeholder="Town or city" maxlength="80" spellcheck="false"><button class="btn sm primary">Search</button>
+        ${place ? '<button type="button" class="btn sm ghost" data-wg="cancel">Cancel</button>' : ""}</div>
+      ${navigator.geolocation && isSecureContext ? '<button type="button" class="wg-link wx-here" data-wg="here">⌖ Use this device\'s location</button>' : ""}
+      <div class="wx-places">${(W.places || []).map((p, i) => `<button type="button" data-wg="pick" data-i="${i}"><b>${h(p.name)}</b><span>${h([p.admin, p.country].filter(Boolean).join(", "))}</span></button>`).join("")}
+        ${W.places && !W.places.length ? '<p class="muted small">Nothing by that name.</p>' : ""}</div>
+    </form>`;
+}
+
+// ------------------------------------------------------------------ the others
+function machineBody(m) {
+  if (!m) return '<div class="wg-wait"><span class="spin"></span></div>';
+  const cpu = m.cpu == null ? null : Math.round(m.cpu * 100), mem = pct(m.mem.used, m.mem.total);
+  return `<div class="mc-top">
+      <div class="mc-ring">${ring(cpu, level(cpu, 75, 92))}<div><b>${cpu == null ? "…" : cpu + "%"}</b><span>CPU</span></div></div>
+      <div class="mc-facts">
+        <div><span>Memory</span><b>${fmtBytes(m.mem.used)} <em>/ ${fmtBytes(m.mem.total, 0)}</em></b>${bar(mem, level(mem))}</div>
+        <div class="mc-chips">${m.tempC != null ? `<span class="chip ${tempLevel(m.tempC)}">${Math.round(m.tempC)}°C</span>` : ""}<span class="chip">up ${fmtUptime(m.uptime)}</span><span class="chip">load ${h(m.load[0])}</span></div>
+      </div>
+    </div>
+    ${spark(m.spark.cpu, "cpu", { max: 1 })}
+    <div class="wg-foot"><span>${h(m.model || m.os)}</span><span>${h(m.cores)} cores · ${h(m.arch)}</span></div>`;
+}
+function storageBody(list) {
+  if (!list) return '<div class="wg-wait"><span class="spin"></span></div>';
+  if (!list.length) return '<p class="muted small">No disks to show here.</p>';
+  return `<div class="st-list">${list.map((d) => { const p = pct(d.used, d.total);
+    return `<div class="st-row"><div class="st-k"><b>${h(d.mount === "/" ? "System" : d.mount.split("/").pop() || d.mount)}</b><span class="mono">${h(d.mount)}</span><em>${p}%</em></div>
+      ${bar(p, level(p, 85, 95))}<div class="st-n"><span>${fmtBytes(d.used)} used</span><span>${fmtBytes(d.free)} free of ${fmtBytes(d.total, 0)}</span></div></div>`; }).join("")}</div>`;
+}
+function networkBody(n) {
+  if (!n) return '<div class="wg-wait"><span class="spin"></span></div>';
+  const both = n.spark.rx.map((x, i) => Math.max(x || 0, n.spark.tx[i] || 0)), top = Math.max(1, ...both);
+  return `<div class="nt-now"><div class="down"><span>↓ Down</span><b>${fmtRate(n.rx)}</b></div><div class="up"><span>↑ Up</span><b>${fmtRate(n.tx)}</b></div></div>
+    <div class="nt-sparks">${spark(n.spark.rx, "rx", { max: top })}${spark(n.spark.tx, "tx", { max: top })}</div>
+    <div class="wg-foot"><span class="mono">${h(n.iface)}</span><span>${fmtBytes(n.totalRx, 0)} in · ${fmtBytes(n.totalTx, 0)} out</span></div>`;
+}
+function machinesBody(list) {
+  if (!list?.length) return '<p class="muted small">No linked machines yet. <a class="link" href="/__gate/tunnels#/machines">Link one</a> and it shows here.</p>';
+  return `<div class="ms-list">${list.map((m) => { const mem = pct(m.memUsed, m.memTotal), load = m.load != null && m.cores ? Math.round((m.load / m.cores) * 100) : null;
+    return `<a class="ms-row" href="/__gate/tunnels#/machines"><i class="dot ${m.up ? "ok" : "err"}"></i><b>${h(m.name)}</b>
+      <span>${load == null ? "" : `load ${load}%`}</span><span>${mem == null ? "" : `mem ${mem}%`}</span><span>${m.tempC == null ? "" : `${Math.round(m.tempC)}°C`}</span></a>`; }).join("")}</div>`;
+}
+
+// ------------------------------------------------------------------ drawing
+const ICONS = {
+  weather: '<path d="M12 3v2M5.6 5.6l1.4 1.4M3 12h2M17 7a5 5 0 1 0-8 6"/><path d="M9 20h9a4 4 0 0 0 .4-8 6 6 0 0 0-11.4 1.5A3.3 3.3 0 0 0 9 20Z"/>',
+  machine: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 1.5V4M15 1.5V4M9 20v2.5M15 20v2.5M1.5 9H4M1.5 15H4M20 9h2.5M20 15h2.5"/>',
+  storage: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  network: '<path d="M7 4v13M3.5 13.5 7 17l3.5-3.5M17 20V7M13.5 10.5 17 7l3.5 3.5"/>',
+  machines: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+};
+const head = (id, title, extra = "") => `<div class="wg-head"><span class="wg-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[id]}</svg></span><b>${h(title)}</b>${extra}</div>`;
+
+export function widgetHtml(id) {
+  const s = W.snap || {};
+  if (id === "weather") {
+    const place = W.prefs?.weather;
+    return head(id, place ? place.name : "Weather", place && !W.searching ? '<button type="button" class="wg-link" data-wg="place">Change</button>' : "") + weatherBody();
+  }
+  if (id === "machine") return head(id, s.machine?.name || "This machine") + machineBody(s.machine);
+  if (id === "storage") return head(id, "Storage") + storageBody(s.disks);
+  if (id === "network") return head(id, "Network") + networkBody(s.network);
+  if (id === "machines") return head(id, "Linked machines") + machinesBody(s.machines);
+  return "";
+}
+export const shown = () => {
+  const on = W.prefs?.on || WIDGETS.map(([id]) => id);
+  return on.filter((id) => id !== "machines" || (W.snap?.machines || []).length);
+};
+// the cards, made once; their insides repaint (focus in the place search survives)
+export function paint() {
+  const box = W.box; if (!box) return;
+  const ids = shown();
+  if (box.dataset.ids !== ids.join(",")) {
+    box.dataset.ids = ids.join(",");
+    box.innerHTML = ids.map((id) => `<section class="card lit wg wg-${id}" data-w="${id}"></section>`).join("");
+  }
+  box.hidden = !ids.length;
+  // weather tall on the left beside this machine and the network; storage and machines run full width
+  box.classList.toggle("bento", ids.includes("weather") && ids.filter((x) => x === "machine" || x === "network").length === 2);
+  for (const el of box.querySelectorAll("[data-w]")) {
+    if (el.contains(document.activeElement) && document.activeElement.id === "wxQ") continue;
+    el.innerHTML = widgetHtml(el.dataset.w);
+  }
+}
+
+// ------------------------------------------------------------------ keeping it fresh
+async function refresh() {
+  if (!W.alive() || document.hidden) return;
+  try { W.snap = await api("/__gate/api/widgets"); paint(); } catch { /* the next one */ }
+}
+export async function loadWeather(force = false) {
+  if (!W.prefs?.weather || (!force && W.weather && Date.now() - W.weather.at < 9 * 60e3)) return;
+  try { W.weather = await api("/__gate/api/widgets/weather"); W.wErr = null; } catch (e) { W.wErr = e.message; }
+  paint();
+}
+async function savePlace(place) {
+  const home = { ...(W.me?.home || {}), widgets: { on: W.prefs?.on || WIDGETS.map(([id]) => id), weather: place } };
+  W.me = await post("/__gate/api/prefs", { home });
+  W.prefs = W.me.home?.widgets || W.prefs; W.weather = null; W.searching = false; W.places = null;
+  paint(); loadWeather(true);
+}
+// box: where the cards go; me: /api/me (home.widgets); alive(): Home is on screen
+export function start({ box, me, alive }) {
+  W.box = box; W.me = me; W.prefs = me?.home?.widgets || null; W.alive = alive || W.alive;
+  if (!box) return;
+  if (!box.dataset.wired) {
+    box.dataset.wired = "1";
+    box.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-wg]"); if (!b) return;
+      const act = b.dataset.wg;
+      if (act === "place") { W.searching = true; W.places = null; paint(); $("#wxQ")?.focus(); }
+      if (act === "cancel") { W.searching = false; W.places = null; paint(); }
+      if (act === "here") {
+        b.disabled = true; b.textContent = "Asking this device…";
+        navigator.geolocation.getCurrentPosition(async (pos) => {
+          try { await savePlace({ name: "My location", lat: pos.coords.latitude, lon: pos.coords.longitude, units: W.prefs?.weather?.units || (/^en-US|^en-LR|^my/i.test(navigator.language) ? "f" : "c") }); } catch (ex) { toast(ex.message); }
+        }, (err) => { toast(err.code === 1 ? "The browser wasn't allowed to say where you are: type a town instead." : "Couldn't get this device's location."); paint(); }, { timeout: 15000, maximumAge: 3600e3 });
+      }
+      if (act === "pick") { const p = W.places?.[Number(b.dataset.i)]; if (p) try { await savePlace({ name: p.name, lat: p.lat, lon: p.lon, units: W.prefs?.weather?.units || (p.cc === "US" || p.cc === "LR" || p.cc === "MM" ? "f" : "c") }); } catch (ex) { toast(ex.message); } }
+    });
+    box.addEventListener("submit", async (e) => {
+      if (!e.target.matches('[data-wg-form="place"]')) return;
+      e.preventDefault();
+      const q = $("#wxQ")?.value.trim(); if (!q) return;
+      try { W.places = (await api(`/__gate/api/widgets/places?q=${encodeURIComponent(q)}`)).places; } catch (ex) { toast(ex.message); W.places = []; }
+      const was = q; paint(); const i = $("#wxQ"); if (i) { i.value = was; }
+    });
+  }
+  paint(); refresh(); loadWeather();
+  clearInterval(W.timer); W.timer = setInterval(refresh, 3000);
+  clearInterval(W.wTimer); W.wTimer = setInterval(() => loadWeather(), 10 * 60e3);
+}
+export function stop() { clearInterval(W.timer); clearInterval(W.wTimer); W.timer = W.wTimer = null; }
+// Customize changed which widgets show or the units
+export function setPrefs(prefs, me) { W.prefs = prefs; if (me) W.me = me; W.weather = null; paint(); loadWeather(true); }

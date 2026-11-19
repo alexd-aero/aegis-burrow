@@ -1720,3 +1720,108 @@ textarea.input { height: auto; min-height: 92px; padding-top: 9px; padding-botto
 .sso-list, .sso-steps { grid-template-columns: minmax(0, 1fr); }
 .sso-card, .sso-panel, .sso-card-head .grow, .sso-steps li { min-width: 0; }
 .sso-card .mono, .sso-steps .mono, .sso-steps .link, .sso-sec .dv-base .mono { overflow-wrap: anywhere; }
+
+/* ---------- Home's widgets (public/widgets.js) ---------- */
+.widgets { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin: 18px 0 22px; }
+.widgets[hidden] { display: none; }
+.wg { padding: 16px 18px; min-width: 0; display: flex; flex-direction: column; gap: 12px; position: relative; overflow: hidden; }
+.wg-weather { grid-column: 1 / -1; }
+.wg-storage, .wg-machines { grid-column: 1 / -1; }
+.widgets.bento { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.widgets.bento .wg-weather { grid-column: 1; grid-row: span 2; order: 1; }
+.widgets.bento .wg-machine { order: 2; } .widgets.bento .wg-network { order: 3; } .widgets.bento .wg-storage { order: 4; } .widgets.bento .wg-machines { order: 5; }
+.widgets.bento .wg-weather .wx-hours { grid-template-columns: repeat(6, minmax(0, 1fr)); } .widgets.bento .wg-weather .wx-hours > div:nth-child(n+7) { display: none; }
+@media (max-width: 720px) { .widgets.bento { grid-template-columns: minmax(0, 1fr); } .widgets.bento .wg-weather { grid-row: auto; } }
+.wg-storage .st-list { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); column-gap: 22px; }
+.wx-here { margin: 8px 0 0; padding: 0; }
+.wg-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.wg-head b { font-size: 13px; font-weight: 650; letter-spacing: .01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wg-ico { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 8px; color: var(--c, #9fb6ff); background: color-mix(in srgb, var(--c, #7aa7ff) 14%, transparent); border: 1px solid color-mix(in srgb, var(--c, #7aa7ff) 28%, transparent); }
+.wg-ico svg { width: 15px; height: 15px; }
+.wg-link { margin-left: auto; font: inherit; font-size: 12px; color: var(--muted); background: none; border: 0; cursor: pointer; padding: 2px 4px; }
+.wg-link:hover { color: var(--text); }
+.wg-wait { min-height: 90px; display: grid; place-items: center; }
+.wg-foot { display: flex; justify-content: space-between; gap: 10px; font-size: 11.5px; color: var(--faint); margin-top: auto; }
+.wg-foot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wg-bar { height: 6px; border-radius: 6px; background: rgba(255,255,255,.07); overflow: hidden; }
+.wg-bar i { display: block; height: 100%; border-radius: inherit; background: var(--c, #7aa7ff); transition: width .6s cubic-bezier(.2,.8,.2,1); }
+.wg-bar.warn i { background: #f2c14e; } .wg-bar.bad i { background: #ff5a52; }
+.wg-spark { width: 100%; height: 38px; display: block; }
+.wg-spark .l { fill: none; stroke: var(--c, #7aa7ff); stroke-width: 1.6; }
+.wg-spark .a { fill: var(--c, #7aa7ff); opacity: .1; }
+.wg-spark-empty { height: 38px; }
+.wg .chip { font-size: 11.5px; padding: 3px 8px; cursor: default; }
+.wg .chip.ok { color: #7ee2b2; } .wg .chip.warn { color: #f2c14e; border-color: rgba(242,193,78,.35); } .wg .chip.bad { color: #ff7a72; border-color: rgba(255,90,82,.4); }
+.wg-machine { --c: #8b8bff; } .wg-storage { --c: #3ddc97; } .wg-network { --c: #5ad1e6; } .wg-machines { --c: #f2c14e; } .wg-weather { --c: #ffb547; }
+
+/* this machine */
+.mc-top { display: flex; gap: 16px; align-items: center; }
+.mc-ring { position: relative; width: 84px; height: 84px; flex: none; }
+.mc-ring > div { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+.mc-ring b { font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
+.mc-ring span { font-size: 10.5px; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; }
+.wg-ring { width: 84px; height: 84px; transform: rotate(-90deg); }
+.wg-ring circle { fill: none; stroke-width: 6; }
+.wg-ring .t { stroke: rgba(255,255,255,.07); }
+.wg-ring .v { stroke: var(--c, #7aa7ff); stroke-linecap: round; transition: stroke-dasharray .6s cubic-bezier(.2,.8,.2,1); }
+.wg-ring.warn .v { stroke: #f2c14e; } .wg-ring.bad .v { stroke: #ff5a52; }
+.mc-facts { flex: 1; min-width: 0; display: grid; gap: 10px; }
+.mc-facts > div > span { font-size: 11.5px; color: var(--muted); }
+.mc-facts b { display: block; font-size: 14px; font-weight: 650; margin: 2px 0 6px; }
+.mc-facts b em { font-style: normal; font-weight: 450; color: var(--muted); font-size: 12.5px; }
+.mc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* storage */
+.st-list { display: grid; gap: 12px; }
+.st-k { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; min-width: 0; }
+.st-k b { font-size: 13.5px; }
+.st-k .mono { font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-k em { margin-left: auto; font-style: normal; font-weight: 650; font-size: 13px; }
+.st-n { display: flex; justify-content: space-between; gap: 8px; margin-top: 5px; font-size: 11.5px; color: var(--muted); }
+
+/* network */
+.nt-now { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.nt-now span { font-size: 11.5px; color: var(--muted); }
+.nt-now b { display: block; font-size: 20px; font-weight: 700; letter-spacing: -.02em; margin-top: 2px; }
+.nt-now .up b { color: #c9b8ff; }
+.nt-sparks { position: relative; height: 38px; }
+.nt-sparks .wg-spark { position: absolute; inset: 0; }
+.nt-sparks .tx .l { stroke: #c9b8ff; } .nt-sparks .tx .a { fill: #c9b8ff; }
+
+/* linked machines */
+.ms-list { display: grid; gap: 6px; }
+.ms-row { display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 10px; align-items: center; padding: 7px 9px; border-radius: 10px; color: var(--text); text-decoration: none; font-size: 12.5px; }
+.ms-row:hover { background: rgba(255,255,255,.04); }
+.ms-row span { color: var(--muted); font-size: 11.5px; }
+
+/* weather */
+.wx-now { display: grid; grid-template-columns: auto auto 1fr; gap: 14px; align-items: center; }
+.wx-ico { width: 64px; height: 64px; }
+.wx-ico svg, .wx-hours svg, .wx-days svg { width: 100%; height: 100%; }
+.wg-weather svg .sun { stroke: #ffc547; stroke-width: 2.6; } .wg-weather svg circle.sun { fill: rgba(255,197,71,.22); }
+.wg-weather svg .moon { stroke: #dfe6ff; stroke-width: 2.4; fill: rgba(223,230,255,.12); }
+.wg-weather svg .cloud { stroke: #dbe3ef; stroke-width: 2.4; fill: rgba(30,36,46,.92); }
+.wg-weather svg .rain, .wg-weather svg .fog { stroke: #7fb8ff; stroke-width: 2.4; } .wg-weather svg .fog { stroke: #aab4c3; }
+.wg-weather svg .snow { stroke: #e9f2ff; stroke-width: 2.2; } .wg-weather svg .bolt { stroke: #ffd447; stroke-width: 2.6; }
+.wx-t b { display: block; font-size: 44px; line-height: 1; font-weight: 700; letter-spacing: -.04em; }
+.wx-t span { font-size: 13px; color: var(--muted); }
+.wx-meta { display: grid; gap: 3px; justify-self: end; text-align: right; font-size: 12px; color: var(--muted); }
+.wx-hours { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.wx-hours > div, .wx-days > div { display: grid; justify-items: center; gap: 3px; font-size: 11.5px; color: var(--muted); }
+.wx-hours svg { width: 26px; height: 26px; } .wx-days svg { width: 28px; height: 28px; }
+.wx-hours b, .wx-days b { color: var(--text); font-size: 13px; }
+.wx-hours i { font-style: normal; font-size: 10.5px; color: #7fb8ff; min-height: 12px; }
+.wx-days { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+.wx-days em { font-style: normal; color: var(--faint); font-size: 12px; }
+@media (max-width: 640px) { .wx-hours { grid-template-columns: repeat(6, minmax(0, 1fr)); } .wx-hours > div:nth-child(n+7) { display: none; } .wx-meta { display: none; } .wx-now { grid-template-columns: auto 1fr; } }
+.wx-pick .row { gap: 8px; } .wx-pick .input { flex: 1; min-width: 0; }
+.wx-places { display: grid; gap: 4px; margin-top: 8px; max-height: 180px; overflow: auto; }
+.wx-places button { display: flex; align-items: baseline; gap: 8px; text-align: left; font: inherit; color: var(--text); background: rgba(255,255,255,.02); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; cursor: pointer; }
+.wx-places button:hover { border-color: var(--line-hi); }
+.wx-places button span { color: var(--muted); font-size: 12px; }
+
+/* Customize → Widgets */
+.cz-wg { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin: 8px 0 10px; }
+.cz-wgo { display: flex; gap: 10px; align-items: center; padding: 9px 11px; border: 1px solid var(--line); border-radius: 11px; cursor: pointer; }
+.cz-wgo > span:last-child { display: grid; gap: 1px; }
+.cz-wgx { align-items: center; gap: 14px; margin-bottom: 8px; }
