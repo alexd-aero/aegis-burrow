@@ -53,11 +53,13 @@ export const ICONS = {
 // The top bar: show the sections this install has, mark the current one.
 export function chrome(active) { return V.chrome(active); }
 V.chrome = async function chrome(active) {
+  document.body.dataset.bg ||= "nature";        // the landscape behind every page (Home: Customize says which)
   document.querySelectorAll("[data-nav]").forEach((a) => {
     if (a.dataset.nav === active) { a.classList.add("on"); a.setAttribute("aria-current", "page"); }
   });
   let me = null;
   try { me = await api("/__gate/api/me"); } catch { return null; }
+  if (me.home?.background) document.body.dataset.bg = me.home.background;
   const termix = document.querySelector('[data-nav="termix"]');
   if (termix) termix.hidden = !me.termix;
   const burrow = document.querySelector('[data-nav="tunnels"]');

@@ -14,7 +14,7 @@ const S = { me: null, draft: null, termixJob: false };
 // The views a theme may draw its own way (Weft API 2: its ext/home.js): a tile, the tiles, the greeting,
 // where banners go, Customize's background field. hooks.afterRender(me) runs after every paint.
 const V = { tile: (...a) => tile0(...a), tiles: (list) => list.map((t) => tile(t)).join(""), greet: (text) => { $("#greet").textContent = text; },
-            anchor: () => opts, tileSize: () => [250, 330], bgField: (d) => `<div class="field"><span>Background</span>${segOf("background", d.background, [["grid", "Grid"], ["glow", "Glow"], ["plain", "Plain"]])}</div>` };
+            anchor: () => opts, tileSize: () => [250, 330], bgField: (d) => `<div class="field"><span>Background</span>${segOf("background", d.background, [["nature", "Landscape"], ["grid", "Grid"], ["glow", "Glow"], ["plain", "Plain"]])}</div>` };
 const tile = (...a) => V.tile(...a);
 const hooks = { afterRender: null, mount: [], leave: [] };
 const segOf = (name, val, choices) => `<div class="seg" data-seg="${name}">${choices.map(([v, l]) =>
@@ -37,9 +37,12 @@ function available(me) {
     text: "Publish a port on its own address, with live traffic and clients.",
     foot: !me.domain ? "trycloudflare.com" : /^NAME\./.test(me.pattern || "") ? me.pattern.replace(/^NAME\./, "name.") : `tunnel-PORT-${me.domain.mainHost}` });
   for (const i of me.integrations) {
-    out.push(i.full
-      ? { id: "app:" + i.id, app: i.kind, href: `/__gate/tunnels#/i/${encodeURIComponent(i.id)}`, img: i.logo, title: i.name, text: "Desktops, their links and tunnels, start and stop.", foot: i.version ? `v${i.version}` : "connected" }
-      : { id: "app:" + i.id, app: i.kind, href: i.dashboard, ext: true, img: i.logo, title: i.name, text: "Open its dashboard.", foot: i.version ? `v${i.version}` : "connected" });
+    // a tile opens the app itself: under this dashboard when it's mounted here, else its own address
+    // (Burrow's page about it, with its desktops and tunnels, is a tab in Burrow and in ⌘K)
+    const mount = me.mounts?.[i.kind] || me.mounts?.[i.id];
+    const href = mount ? `${String(mount).replace(/\/?$/, "/")}` : i.dashboard || `/__gate/tunnels#/i/${encodeURIComponent(i.id)}`;
+    out.push({ id: "app:" + i.id, app: i.kind, href, ext: !mount && !!i.dashboard && !String(i.dashboard).startsWith("/"), img: i.logo, title: i.name,
+               text: i.full ? "Desktops in your browser: open it, or manage them in Burrow." : "Open its dashboard.", foot: i.version ? `v${i.version}` : "connected" });
   }
   const FOOT = { starting: "starting…", failed: "didn't start, trying again", off: "not running" };
   for (const a of (me.apps || [])) out.push({ id: "addon:" + a.id, href: a.href, img: a.logo, title: a.name, text: a.text,
@@ -139,7 +142,7 @@ async function render() {
   const wbox = widgetBox();
   if (S.wgBox !== wbox) { S.wgBox = wbox; WG.start({ box: wbox, me, alive: P.alive }); } else if (!S.draft) WG.setPrefs(home.widgets || null, me);
   $("#tagline").textContent = home.tagline || "Where to?";
-  document.body.dataset.bg = home.background || "grid";
+  document.body.dataset.bg = home.background || "nature";
   if (!document.querySelector(".upd-banner")) updateBanner(me, V.anchor());
   addonUpdates(me);
   notices(me);
@@ -207,7 +210,7 @@ function draft() {
   const w = home.widgets || {};
   return {
     wOn: w.on || WG.WIDGETS.map(([id]) => id), weather: w.weather || null, units: w.weather?.units || "c",
-    greeting: home.greeting || "", tagline: home.tagline || "", cols: colsOf(home), background: home.background || "grid",
+    greeting: home.greeting || "", tagline: home.tagline || "", cols: colsOf(home), background: home.background || "nature",
     showBanners: home.showBanners !== false, links: (home.links || []).map((l) => ({ ...l })),
     tiles: arranged(me, home).map((t) => ({ id: t.id, title: t.title, text: t.text, hidden: t.hidden, link: !!t.link,
                                             base: available(me).find((x) => x.id === t.id) })),

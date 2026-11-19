@@ -1868,3 +1868,31 @@ textarea.input { height: auto; min-height: 92px; padding-top: 9px; padding-botto
 .wz-sum span { color: var(--faint); font-size: 11.5px; text-transform: uppercase; letter-spacing: .1em; }
 .wz-sum b { overflow-wrap: anywhere; font-weight: 600; } .wz-sum em { grid-column: 2; font-style: normal; color: var(--muted); font-size: 12px; }
 .wz .modal-actions .spacer { flex: 1; }
+
+/* ---------- the landscape: the default look's background (public/bg/nature.svg) ---------- */
+body[data-bg="nature"]::before { mask-image: none; -webkit-mask-image: none; background-size: cover; background-position: center 62%;
+  background-image: linear-gradient(180deg, rgba(3,4,8,.42), rgba(3,4,8,.78) 70%), url("/__gate/bg/nature.svg"); }
+body[data-bg="nature"]::after { display: none; }
+body[data-bg="nature"] .card { background: linear-gradient(180deg, rgba(16,17,19,.82), rgba(12,13,15,.86)); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+
+/* ---------- first run: the steps (public/welcome.js) ---------- */
+.ob-steps { display: flex; gap: 8px; list-style: none; margin: 4px 0 6px; padding: 0; flex-wrap: wrap; }
+.ob-steps li { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--faint); font-size: 13px;
+  background: rgba(10,11,13,.5); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.ob-steps li b { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11.5px; background: rgba(255,255,255,.07); color: var(--muted); }
+.ob-steps li b svg { width: 12px; height: 12px; }
+.ob-steps li.on { color: var(--text); border-color: rgba(122,167,255,.5); } .ob-steps li.on b { background: #7aa7ff; color: #0b1020; }
+.ob-steps li.done { color: var(--muted); } .ob-steps li.done b { background: rgba(61,220,151,.2); color: #7ee2b2; }
+.ob-card { padding: 20px 22px; }
+.ob-k { font-size: 12px; color: var(--muted); margin: 6px 0 8px; }
+.ob-bgs { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.ob-bg { display: grid; gap: 3px; text-align: left; padding: 10px; font: inherit; color: var(--text); background: rgba(255,255,255,.02); border: 1px solid var(--line-2); border-radius: 14px; cursor: pointer; transition: border-color .15s, transform .15s; }
+.ob-bg:hover { border-color: var(--line-hi); transform: translateY(-1px); }
+.ob-bg.on { border-color: #7aa7ff; box-shadow: 0 0 0 1px #7aa7ff inset; }
+.ob-bg span { font-size: 12px; color: var(--muted); }
+.ob-sw { display: block; height: 84px; border-radius: 10px; margin-bottom: 6px; border: 1px solid var(--line); background: #030304; }
+.ob-sw.sw-nature { background: url("/__gate/bg/nature.svg") center 62% / cover; }
+.ob-sw.sw-grid { background-color: #050506; background-image: linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px); background-size: 14px 14px; }
+.ob-nav .spacer, .pk-actions .spacer { flex: 1; }
+.pk-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ob-more { margin: 4px 2px 0; }

@@ -8,7 +8,10 @@ import { $, h, api, post, toast } from "./common.js";
 
 const app = $("#app");
 const S = { pick: { forge: false, termix: true, burrow: true, bulwark: true }, status: null, poll: null,
-            cf: null, cfPoll: null, label: null, linking: false };
+            cf: null, cfPoll: null, label: null, linking: false,
+            step: 1, me: null, title: null, greeting: null, bg: null };
+// The first run, as steps: make it yours, how you'll reach it, your apps, then it installs and you're in.
+const STEPS = [["yours", "Make it yours"], ["reach", "How you'll reach it"], ["apps", "Your apps"]];
 
 const ICON = {
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
@@ -23,6 +26,37 @@ const PARTS = [
   { id: "bulwark", logo: "/__gate/logos/bulwark.svg", name: "Bulwark", recommended: true,
     text: "Guards every request from the first minute: blocks scanners and attackers, bans repeat offenders, and shows each attack live. Nothing to set up." },
 ];
+
+function stepper() {
+  return `<ol class="ob-steps">${STEPS.map(([id, label], i) => `<li class="${S.step === i + 1 ? "on" : S.step > i + 1 ? "done" : ""}"><b>${S.step > i + 1 ? ICON.check : i + 1}</b><span>${h(label)}</span></li>`).join("")}</ol>`;
+}
+const nav = (next = "Next", back = true) => `<div class="pk-actions ob-nav">${back ? '<button type="button" class="btn ghost" data-ob="back">Back</button>' : ""}<span class="spacer"></span><button type="button" class="btn primary big" data-ob="next">${next} ${ICON.arrow}</button></div>`;
+const BGS = [["nature", "Landscape", "A mountain lake under an aurora"], ["grid", "Grid", "A faint grid, light from the top"], ["plain", "Plain", "Just black"]];
+// Step 1: the dashboard's name, the greeting on Home, and what's behind every page
+function yours() {
+  const me = S.me || {}, home = me.home || {};
+  const title = S.title ?? me.title ?? "Aegis", greet = S.greeting ?? home.greeting ?? "", bg = S.bg ?? home.background ?? "nature";
+  document.body.dataset.bg = bg;
+  app.innerHTML = `${head("Welcome")}${stepper()}
+    <div class="pk-head"><h1>Make it yours</h1><p>A name for this dashboard (the sign-in page and every tab say it), how Home greets you, and what's behind every page. All of it changes later in Settings.</p></div>
+    <section class="card lit ob-card">
+      <div class="row flexwrap">
+        <label class="field grow"><span>Dashboard name</span><input class="input" id="obTitle" maxlength="40" value="${h(title)}" placeholder="Aegis"></label>
+        <label class="field grow"><span>Home says</span><input class="input" id="obGreet" maxlength="60" value="${h(greet)}" placeholder="Unlocked"></label>
+      </div>
+      <div class="ob-k">Background</div>
+      <div class="ob-bgs">${BGS.map(([id, name, text]) => `<button type="button" class="ob-bg${bg === id ? " on" : ""}" data-bg="${id}"><i class="ob-sw sw-${id}"></i><b>${h(name)}</b><span>${h(text)}</span></button>`).join("")}</div>
+    </section>
+    ${nav("Next", false)}`;
+}
+// Step 2: the dashboard's own address (optional): the same card as before, with a way to say later
+function reach() {
+  app.innerHTML = `${head("Welcome")}${stepper()}
+    <div class="pk-head"><h1>How you'll reach it</h1><p>Right now it answers on this machine. Link a domain and the dashboard gets its own address, and every tunnel one under it, from anywhere. Or leave it for later: Settings → Domain, any time (any DNS provider, or your own VPS).</p></div>
+    <section class="card lit dom-card" id="dom"></section>
+    ${nav(S.cf?.domain ? "Next" : "Next: maybe later")}`;
+  domain();
+}
 
 function head(sub) {
   return `<div class="hello"><img class="hello-logo" src="/__gate/logos/aegis-burrow.svg" alt="" width="40" height="40">
@@ -44,7 +78,7 @@ function picker() {
         : h(p.text)}</span>
     </button>`;
   };
-  app.innerHTML = `${head("Set up your gate")}
+  app.innerHTML = `${head("Welcome")}${stepper()}
     <section class="card lit note-card">
       <img src="/__gate/logos/burrow.svg" alt="" width="44" height="44">
       <div><b>Burrow comes with Aegis</b>
@@ -60,11 +94,12 @@ function picker() {
           <label class="field grow"><span>Password <span class="faint">(8+)</span></span><input class="input" id="txPass" type="password" autocomplete="new-password"></label>
         </div></div>
     </form>
-    <section class="card lit dom-card" id="dom"></section>
+    <p class="muted small ob-more">More apps (Jellyfin, Immich, Home Assistant, Vaultwarden and the rest) are a click away in the App Store once you're in.</p>
     <div class="err-msg" id="pkErr"></div>
     <div class="pk-actions">
+      <button type="button" class="btn ghost" data-ob="back">Back</button><span class="spacer"></span>
+      <button class="btn ghost" id="pkSkip">Not now</button>
       <button class="btn primary big" id="pkGo">Install the pack</button>
-      <button class="btn ghost" id="pkSkip">I don't want to install this pack</button>
     </div>`;
   const go = $("#pkGo");
   const none = !S.pick.forge && !(S.pick.termix && !st.termix) && !(S.pick.bulwark && !st.bulwark);
@@ -134,8 +169,19 @@ async function load() {
   try { S.status = await api("/__gate/api/pack"); } catch (e) { toast(e.message); return; }
   if (S.status.job) { progress(); if (S.status.job.state === "running") { clearTimeout(S.poll); S.poll = setTimeout(load, 1500); } return; }
   if (S.status.decided && !new URLSearchParams(location.search).has("again")) { location.replace("/"); return; }
-  picker();
-  domain();
+  if (!S.me) { try { S.me = await api("/__gate/api/me"); } catch { S.me = {}; } }
+  paintStep();
+}
+function paintStep() {
+  clearTimeout(S.cfPoll);
+  if (S.step === 1) yours(); else if (S.step === 2) reach(); else { picker(); }
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+// step 1's choices are saved as you go on
+async function saveYours() {
+  S.title = $("#obTitle")?.value.trim() ?? S.title; S.greeting = $("#obGreet")?.value.trim() ?? S.greeting;
+  const home = { ...(S.me?.home || {}), greeting: S.greeting || "", background: S.bg || S.me?.home?.background || "nature" };
+  try { S.me = await post("/__gate/api/prefs", { title: S.title || "Aegis", home }); } catch (ex) { toast(ex.message); }
 }
 
 document.addEventListener("submit", async (e) => {
@@ -149,8 +195,17 @@ document.addEventListener("submit", async (e) => {
 });
 
 document.addEventListener("click", async (e) => {
+  const ob = e.target.closest("[data-ob]");
+  if (ob) {
+    if (S.step === 1) await saveYours();
+    S.step = Math.max(1, Math.min(3, S.step + (ob.dataset.ob === "next" ? 1 : -1)));
+    paintStep(); if (S.step === 3) domain();
+    return;
+  }
+  const bgb = e.target.closest("[data-bg]");
+  if (bgb && S.step === 1) { S.title = $("#obTitle").value; S.greeting = $("#obGreet").value; S.bg = bgb.dataset.bg; yours(); return; }
   const p = e.target.closest("[data-pick]");
-  if (p) { S.txUser = $("#txUser")?.value; S.pick[p.dataset.pick] = !S.pick[p.dataset.pick]; picker(); domain(); return; }
+  if (p) { S.txUser = $("#txUser")?.value; S.pick[p.dataset.pick] = !S.pick[p.dataset.pick]; picker(); return; }
   if (e.target.closest("#domLogin")) {
     const b = e.target.closest("#domLogin"); b.disabled = true; b.innerHTML = '<i class="spin"></i> Asking Cloudflare…';
     try { const r = await post("/__gate/api/cf/login"); window.open(r.url, "_blank", "noopener"); } catch (ex) { toast(ex.message); }

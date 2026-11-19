@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <!-- Aegis × Burrow's own landscape: a mountain lake under an aurora. Drawn for the
+       dashboard (no photo, no licence to carry), sharp at any size, about 8 KB. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#05070f"/><stop offset=".38" stop-color="#0b1430"/><stop offset=".62" stop-color="#1b2550"/><stop offset=".74" stop-color="#3a3a6a"/><stop offset=".8" stop-color="#6b4f72"/>
+    </linearGradient>
+    <linearGradient id="au1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3ddc97" stop-opacity="0"/><stop offset=".55" stop-color="#3ddc97" stop-opacity=".55"/><stop offset="1" stop-color="#5ad1e6" stop-opacity="0"/></linearGradient>
+    <linearGradient id="au2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8b8bff" stop-opacity="0"/><stop offset=".6" stop-color="#a07bff" stop-opacity=".45"/><stop offset="1" stop-color="#7aa7ff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="r1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3260"/><stop offset="1" stop-color="#1b2246"/></linearGradient>
+    <linearGradient id="r2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2348"/><stop offset="1" stop-color="#121834"/></linearGradient>
+    <linearGradient id="r3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#111733"/><stop offset="1" stop-color="#0a0f22"/></linearGradient>
+    <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a2147"/><stop offset=".5" stop-color="#0c1129"/><stop offset="1" stop-color="#04060e"/></linearGradient>
+    <radialGradient id="glow" cx=".55" cy=".78" r=".45"><stop offset="0" stop-color="#ff9f7a" stop-opacity=".28"/><stop offset="1" stop-color="#ff9f7a" stop-opacity="0"/></radialGradient>
+    <radialGradient id="moonglow"><stop offset="0" stop-color="#f4f1e6" stop-opacity=".22"/><stop offset=".35" stop-color="#f4f1e6" stop-opacity=".08"/><stop offset="1" stop-color="#f4f1e6" stop-opacity="0"/></radialGradient>
+    <filter id="soft" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>
+    <filter id="haze"><feGaussianBlur stdDeviation="1.2"/></filter>
+    <pattern id="stars" width="400" height="300" patternUnits="userSpaceOnUse">
+      <g fill="#fff"><circle cx="22" cy="31" r="1.1" opacity=".8"/><circle cx="91" cy="140" r=".7" opacity=".6"/><circle cx="160" cy="62" r="1.3" opacity=".9"/><circle cx="231" cy="211" r=".8" opacity=".55"/>
+        <circle cx="300" cy="18" r=".9" opacity=".7"/><circle cx="352" cy="120" r="1.2" opacity=".85"/><circle cx="57" cy="250" r=".8" opacity=".5"/><circle cx="198" cy="276" r="1" opacity=".6"/>
+        <circle cx="270" cy="96" r=".6" opacity=".5"/><circle cx="384" cy="232" r=".9" opacity=".65"/><circle cx="128" cy="205" r=".6" opacity=".45"/><circle cx="330" cy="285" r=".7" opacity=".5"/></g>
+    </pattern>
+  </defs>
+
+  <rect width="1600" height="1000" fill="url(#sky)"/>
+  <rect width="1600" height="620" fill="url(#stars)" opacity=".85"/>
+  <circle cx="1210" cy="190" r="170" fill="url(#moonglow)"/><circle cx="1210" cy="190" r="30" fill="#f4f1e6" opacity=".9"/>
+
+  <!-- the aurora: two ribbons, breathing slowly -->
+  <g filter="url(#soft)">
+    <path d="M-50 330 C 250 170, 520 300, 800 220 S 1350 120, 1680 250 L 1680 420 C 1350 300, 1100 420, 800 380 S 250 330, -50 470 Z" fill="url(#au1)">
+      <animate attributeName="opacity" values=".75;1;.6;.75" dur="18s" repeatCount="indefinite"/>
+    </path>
+    <path d="M-50 250 C 300 120, 600 230, 900 150 S 1400 90, 1680 170 L 1680 300 C 1400 220, 1150 330, 900 280 S 300 260, -50 380 Z" fill="url(#au2)" opacity=".8">
+      <animate attributeName="opacity" values=".5;.85;.55;.5" dur="24s" repeatCount="indefinite"/>
+    </path>
+  </g>
+  <rect width="1600" height="1000" fill="url(#glow)"/>
+
+  <!-- far ridge, hazy -->
+  <path filter="url(#haze)" fill="url(#r1)" opacity=".95" d="M0 600 L90 560 L170 585 L260 520 L330 548 L420 470 L500 520 L560 498 L650 432 L720 480 L800 455 L880 500 L960 440 L1040 405 L1120 460 L1200 438 L1290 486 L1370 452 L1450 500 L1530 470 L1600 505 L1600 700 L0 700 Z"/>
+  <!-- snow on the high peaks -->
+  <path fill="#c9d3f0" opacity=".28" d="M650 432 L676 450 L662 452 L650 444 L636 458 L622 456 Z M1040 405 L1068 428 L1052 426 L1040 418 L1026 432 L1012 430 Z M420 470 L440 486 L428 486 L418 480 L408 490 L400 488 Z"/>
+  <!-- middle ridge -->
+  <path fill="url(#r2)" d="M0 640 L120 600 L210 625 L300 575 L390 610 L470 560 L560 600 L640 585 L730 620 L820 570 L910 605 L1010 560 L1100 598 L1190 575 L1280 615 L1380 580 L1470 618 L1600 590 L1600 720 L0 720 Z"/>
+  <!-- near ridge with pines -->
+  <path fill="url(#r3)" d="M0 690 L100 660 L190 675 L280 648 L370 668 L460 640 L540 662 L640 652 L740 676 L840 646 L940 666 L1040 650 L1140 672 L1240 652 L1340 670 L1440 648 L1520 664 L1600 655 L1600 760 L0 760 Z"/>
+  <g fill="#070a18">
+    <path d="M70 690 l14 -42 l14 42 Z M92 694 l10 -30 l10 30 Z M300 668 l16 -50 l16 50 Z M326 672 l11 -34 l11 34 Z M520 668 l13 -40 l13 40 Z M760 680 l15 -46 l15 46 Z M786 684 l10 -30 l10 30 Z
+             M1010 666 l12 -38 l12 38 Z M1180 676 l16 -48 l16 48 Z M1206 680 l11 -32 l11 32 Z M1420 664 l14 -44 l14 44 Z M1446 668 l10 -30 l10 30 Z M1560 668 l12 -36 l12 36 Z"/>
+  </g>
+  <!-- the shore, then the lake and its reflection -->
+  <path fill="#05070f" d="M0 742 C 300 732, 520 748, 800 740 S 1300 732, 1600 744 L1600 760 L0 760 Z"/>
+  <rect y="752" width="1600" height="248" fill="url(#lake)"/>
+  <g opacity=".22" transform="translate(0 1505) scale(1 -1)">
+    <path fill="url(#r2)" d="M0 640 L120 600 L210 625 L300 575 L390 610 L470 560 L560 600 L640 585 L730 620 L820 570 L910 605 L1010 560 L1100 598 L1190 575 L1280 615 L1380 580 L1470 618 L1600 590 L1600 752 L0 752 Z"/>
+  </g>
+  <g stroke="#9fb6ff" stroke-linecap="round" opacity=".18">
+    <path d="M480 800 h120 M900 828 h180 M300 860 h90 M1100 880 h140 M640 910 h110 M1300 820 h80"/>
+  </g>
+  <path stroke="#f4f1e6" stroke-width="3" stroke-linecap="round" opacity=".16" d="M1196 800 h28 M1190 820 h40 M1200 842 h20"/>
+</svg>

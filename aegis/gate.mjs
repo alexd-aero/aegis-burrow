@@ -241,7 +241,7 @@ const FILES = {};
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 for (const f of ["login.html", "setup.html", "unlock.html", "home.html", "tunnels.html", "settings.html", "welcome.html",
                  "login.js", "common.js", "home.js", "tunnels.js", "settings.js", "welcome.js", "distros.js", "fleet.js", "themes.js", "devkeys.js", "sso.js", "widgets.js", "ui.css", "login.css",
-                 "core/host.js", "core/host.css", "core/pages.js", "core/ext.js",
+                 "core/host.js", "core/host.css", "core/pages.js", "core/ext.js", "bg/nature.svg",
                  "logos/aegis.svg", "logos/aegis-burrow.svg", "logos/burrow.svg", "logos/termix.svg", "logos/forge.svg", "logos/weft.svg", "logos/burrow-pages.svg", "logos/bulwark.svg"]) {
   FILES[f] = readFileSync(join(PUBLIC, f));
 }
@@ -1660,7 +1660,7 @@ function cleanHome(h) {
     greeting: str(h.greeting, 60), tagline: str(h.tagline, 80),
     // "auto" fits as many tiles in a row as the screen holds; 2 or 3 pin it
     cols: [2, 3].includes(Number(h.cols)) ? Number(h.cols) : "auto",
-    background: ["grid", "glow", "plain"].includes(h.background) ? h.background : "grid",
+    background: ["nature", "grid", "glow", "plain"].includes(h.background) ? h.background : "nature",
     order: (Array.isArray(h.order) ? h.order : []).map(id).filter(Boolean).slice(0, 60),
     hidden: (Array.isArray(h.hidden) ? h.hidden : []).map(id).filter(Boolean).slice(0, 60),
     titles: map(h.titles, 60), texts: map(h.texts, 160), links,
