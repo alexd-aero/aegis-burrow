@@ -17,12 +17,13 @@ const S = { fb: {}, fbLoading: {}, intel: {}, intelOpen: null, shield: null, shC
 // Everything calls them by these names; V holds whose they are. Hooks: K.hooks, below.
 const V = { toast: toast0, spark: spark0, bars: bars0, lines: lines0, card: card0, subtabs: subtabs0, renderList: renderList0,
             renderInteg: renderInteg0, renderAddons: renderAddons0, renderAddon: renderAddon0, renderDetail: renderDetail0,
-            renderShield: renderShield0, renderExt: renderExt0, paint: paint0, render: render0, transition: transition0,
+            renderShield: renderShield0, renderExt: renderExt0, renderUptime: renderUptime0, paint: paint0, render: render0, transition: transition0,
             draw: (el, html) => { el.innerHTML = html; } };      // how a view's markup goes in (a theme may morph it in place)
 const toast = (...a) => V.toast(...a), spark = (...a) => V.spark(...a), bars = (...a) => V.bars(...a), lines = (...a) => V.lines(...a);
 const card = (...a) => V.card(...a), subtabs = (...a) => V.subtabs(...a), renderList = (...a) => V.renderList(...a);
 const renderInteg = (...a) => V.renderInteg(...a), renderAddons = (...a) => V.renderAddons(...a), renderAddon = (...a) => V.renderAddon(...a);
 const renderDetail = (...a) => V.renderDetail(...a), renderShield = (...a) => V.renderShield(...a), renderExt = (...a) => V.renderExt(...a);
+const renderUptime = (...a) => V.renderUptime(...a);
 const render = (...a) => V.render(...a), draw = (...a) => V.draw(...a);
 const hooks = { click: null, input: null, change: null, keydown: null, route: null, mount: [], leave: [] };
 
@@ -49,6 +50,7 @@ const keyName = (t) => {
 };
 
 const ICON = {
+  pulse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg>',
   download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',
@@ -237,6 +239,7 @@ function subtabs0() {
     <button data-act="tab" data-v="list" class="${S.view === "list" ? "on" : ""}">${ICON.tunnel}Tunnels${S.off ? "" : `<span class="count">${S.list.length}</span>`}</button>
     <button data-act="tab" data-v="addons" class="${S.view === "addons" ? "on" : ""}">${ICON.box}Addons${installed != null ? `<span class="count">${installed}</span>` : ""}${AU.list.length ? '<span class="newchip">update</span>' : ""}</button>
     ${S.me?.modules?.fleet ? `<button data-act="tab" data-v="machines" class="${S.view === "machines" ? "on" : ""}">${ICON.machine}Machines${FLEET.machines().length ? `<span class="count">${FLEET.machines().length}</span>` : ""}</button>` : ""}
+    <button data-act="tab" data-v="uptime" class="${S.view === "uptime" ? "on" : ""}">${ICON.pulse}Uptime${upBadge()}</button>
     ${bulwark() ? "" : `<button data-act="tab" data-v="shield" class="${S.view === "shield" ? "on" : ""}">${ICON.shield}Shield${S.shield?.stats?.bans ? `<span class="count">${S.shield.stats.bans}</span>` : ""}</button>`}
     ${forgeHere ? `<button data-act="tab" data-v="forge" class="${S.view === "forge" ? "on" : ""}"><img class="tab-logo" src="/__gate/logos/forge.svg" alt="">Selkies Forge${forgeReal && (a || b) ? `<i class="dot ${dot}"></i>` : ""}${upd ? '<span class="newchip">update</span>' : ""}</button>` : ""}
   </nav>`;
@@ -1209,6 +1212,7 @@ function paint0() {
   if (S.view === "detail") renderDetail(); else if (S.view === "integ") renderInteg(); else if (S.view === "forge") renderAddon();
   else if (S.view === "addons") renderAddons(); else if (S.view === "shield") renderShield();
   else if (S.view === "x") { renderExt(); wirePanels(); }
+  else if (S.view === "uptime") renderUptime();
   else if (S.view === "machines") FLEET.render(app, subtabs()); else { renderList(); wirePanels(); }
   const to = S.scrollTo && document.getElementById(S.scrollTo);
   if (to) { S.scrollTo = null; to.scrollIntoView({ block: "center" }); to.classList.remove("flash"); void to.offsetWidth; to.classList.add("flash"); }
@@ -1275,6 +1279,7 @@ async function refresh() {
       }
     }
     S.lastOk = Date.now();
+    if (S.view === "uptime") loadUptime();
     setLive(true, "live");
     render();
   } catch (e) {
@@ -1292,9 +1297,10 @@ function go(view, port) {
   S.view = view; S.detail = null;
   if (view === "integ") { S.integ = port; S.integData = null; S.port = null; } else S.port = port || null;
   const want = view === "detail" ? `#/t/${port}` : view === "x" ? `#/x/${port}` : view === "integ" ? `#/i/${encodeURIComponent(port)}` : view === "forge" ? "#/forge"
-    : view === "addons" ? "#/addons" : view === "shield" ? "#/shield" : view === "machines" ? "#/machines" : "#/";
+    : view === "addons" ? "#/addons" : view === "shield" ? "#/shield" : view === "machines" ? "#/machines" : view === "uptime" ? "#/uptime" : "#/";
   // what the address already said (a load, Back) replaces its entry; a click adds one
   if (location.hash !== want) (S.replaceNav ? history.replaceState : history.pushState).call(history, null, "", want);
+  if (view === "uptime") loadUptime();
   schedule();
   V.transition(view, { same });
 }
@@ -1315,7 +1321,7 @@ function fromHash0() {
   const i = /^#\/i\/([a-z0-9-]+)/.exec(location.hash);
   if (m) go("detail", Number(m[1])); else if (i) go("integ", i[1]); else if (/^#\/(forge|addon)$/.test(location.hash)) go("forge");
   else if (location.hash === "#/addons") go("addons"); else if (location.hash === "#/shield") go("shield");
-  else if (location.hash === "#/machines") go("machines"); else go("list");
+  else if (location.hash === "#/machines") go("machines"); else if (/^#\/?uptime/.test(location.hash)) go("uptime"); else go("list");
 }
 
 // ------------------------------------------------------------------ modals
@@ -1391,6 +1397,144 @@ const LEADS = {
 };
 const GO_LABEL = { port: "Create tunnel", clone: "Clone it", site: "Serve the site" };
 const WHO = { public: "public", password: "a password of its own", login: "its owner's Aegis login" };
+
+// ------------------------------------------------------------------ uptime
+// Every tunnel watched by itself (Burrow's own health), plus anything else you add: a website, a
+// service on your network, a port. Alerts go to the bell and wherever you send them (aegis/uptime.mjs).
+const UP = { data: null, err: null, at: 0, busy: false };
+const UP_ST = { up: ["ok", "up"], down: ["err", "down"], degraded: ["warn", "slow"], paused: ["idle", "paused"], pending: ["idle", "checking"] };
+const pctTxt = (x) => x == null ? "–" : `${x >= 99.995 ? 100 : x.toFixed(x >= 99.9 ? 2 : 1)}%`;
+function upBadge() { const d = UP.data?.summary; return d?.down ? `<span class="count bad">${d.down}</span>` : ""; }
+async function loadUptime(force) {
+  if (UP.busy || (!force && Date.now() - UP.at < 4000)) return;
+  UP.busy = true;
+  try { UP.data = await api("/__gate/api/uptime"); UP.err = null; } catch (e) { UP.err = e.message; }
+  UP.busy = false; UP.at = Date.now();
+  if (S.view === "uptime") render();
+}
+function upSpark(vals) {
+  const v = (vals || []).map((x) => (x == null ? null : x)), max = Math.max(1, ...v.filter((x) => x != null));
+  const w = 140, hg = 26, pts = v.map((x, i) => (x == null ? null : [(i / Math.max(1, v.length - 1)) * w, hg - (x / max) * (hg - 3) - 1.5])).filter(Boolean);
+  if (pts.length < 2) return '<span class="up-nospark"></span>';
+  const d = pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+  return `<svg class="up-spark" viewBox="0 0 ${w} ${hg}" preserveAspectRatio="none" aria-hidden="true"><path class="a" d="${d} L${w} ${hg} L0 ${hg} Z"/><path class="l" d="${d}" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function upRow(m) {
+  const [cls, word] = UP_ST[m.state] || ["idle", m.state];
+  const target = m.kind === "tunnel" ? (m.tunnel?.url || "").replace(/^https:\/\//, "") || `port ${m.target}` : m.target;
+  return `<div class="up-row${m.enabled ? "" : " off"}" data-act="up-open" data-id="${h(m.id)}" role="button" tabindex="0">
+    <i class="dot ${cls}"></i>
+    <div class="up-name"><b>${h(m.name)}</b><span class="mono">${h(target)}</span></div>
+    <span class="up-state ${cls}">${h(word)}${m.state === "down" && m.cause ? ` · ${h(m.cause)}` : ""}</span>
+    ${upSpark(m.spark)}
+    <span class="up-ms mono">${m.ms != null ? `${m.ms} ms` : "–"}</span>
+    <span class="up-pct" title="24 hours · 7 days · 30 days"><b>${pctTxt(m.uptime?.["24h"])}</b><em>${pctTxt(m.uptime?.["7d"])} · ${pctTxt(m.uptime?.["30d"])}</em></span>
+    ${m.cert ? `<span class="pill ${m.cert.warn ? "warn" : ""}" title="certificate">${m.cert.daysLeft}d cert</span>` : '<span></span>'}
+    <span class="up-acts" data-stop>
+      <button class="iconbtn" data-act="up-check" data-id="${h(m.id)}" title="Check now" aria-label="Check now">${ICON.pulse}</button>
+      <label class="switch" title="${m.enabled ? "Watching" : "Paused"}"><input type="checkbox" data-act="up-toggle" data-id="${h(m.id)}" ${m.enabled ? "checked" : ""} aria-label="Watch it"><i></i></label>
+    </span>
+  </div>`;
+}
+function renderUptime0() {
+  const d = UP.data;
+  if (!d) { draw(app, `${subtabs()}<div class="card panel">${UP.err ? `<span class="err-msg">${h(UP.err)}</span>` : '<span class="spin"></span> <span class="muted">Loading…</span>'}</div>`); return; }
+  const sm = d.summary, custom = d.monitors.filter((m) => !m.auto), auto = d.monitors.filter((m) => m.auto);
+  const order = (a, b) => ({ down: 0, degraded: 1, pending: 2, up: 3, paused: 4 }[a.state] - { down: 0, degraded: 1, pending: 2, up: 3, paused: 4 }[b.state]) || a.name.localeCompare(b.name);
+  const avg24 = (() => { const v = d.monitors.filter((m) => m.enabled && m.uptime?.["24h"] != null).map((m) => m.uptime["24h"]); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; })();
+  draw(app, `${subtabs()}
+    <section class="card up-head">
+      <div class="up-big ${sm.down ? "bad" : sm.degraded ? "warn" : "ok"}"><b>${sm.down ? `${sm.down} down` : sm.degraded ? `${sm.degraded} slow` : "All up"}</b><span>${sm.up} up · ${sm.degraded} slow · ${sm.down} down · ${sm.pending} checking · ${sm.paused} paused</span></div>
+      <div class="up-cell"><span>Uptime, 24 h</span><b>${pctTxt(avg24)}</b></div>
+      <div class="up-cell"><span>Alerts</span><b>${d.alerts.channels ? `${d.alerts.channels} channel${d.alerts.channels === 1 ? "" : "s"}` : "the bell"}</b>${d.alerts.quietNow ? '<em class="faint">quiet hours</em>' : ""}</div>
+      <div class="up-btns"><button class="btn" data-act="up-alerts">${ICON.bell || ""}Alerts</button><button class="btn primary" data-act="up-add">${ICON.plus} Watch something</button></div>
+    </section>
+    ${custom.length ? `<section class="card up-list"><h3>Yours</h3>${custom.sort(order).map(upRow).join("")}</section>` : ""}
+    <section class="card up-list"><h3>Tunnels <span class="faint">watched by themselves</span></h3>${auto.length ? auto.sort(order).map(upRow).join("") : '<p class="muted small">No tunnels yet.</p>'}</section>`);
+}
+// add or change a monitor: a website (https://…) or anything with a port (host:port)
+function upForm(m) {
+  const edit = !!m, auto = m?.auto;
+  openModal(`<h2>${edit ? `Change ${h(m.name)}` : "Watch something"}</h2>
+    <p class="muted">${edit ? "" : "A website or a service on your network: Burrow checks it every minute and tells you when it goes down, comes back, slows down, or its certificate is about to run out."}</p>
+    <form id="upF" autocomplete="off">
+      ${auto ? "" : `<label class="field"><span>Address</span><input class="input mono" id="upT" value="${h(m?.target || "")}" placeholder="https://example.com  or  192.168.1.20:8123" spellcheck="false" required></label>`}
+      <label class="field"><span>Name</span><input class="input" id="upN" maxlength="60" value="${h(m?.name || "")}" placeholder="My blog"></label>
+      <div class="row flexwrap"><label class="field grow"><span>Every <span class="faint">(seconds)</span></span><input class="input" id="upI" type="number" min="30" max="3600" value="${h(m?.interval || 60)}"></label>
+        <label class="field grow"><span>Down after <span class="faint">(failed checks in a row)</span></span><input class="input" id="upC" type="number" min="1" max="10" value="${h(m?.confirm || 2)}"></label>
+        <label class="field grow"><span>Slow over <span class="faint">(ms)</span></span><input class="input" id="upS" type="number" min="100" max="60000" value="${h(m?.slowMs || 5000)}"></label></div>
+      ${auto ? "" : `<label class="field"><span>The page must say <span class="faint">(optional, websites)</span></span><input class="input" id="upK" maxlength="100" value="${h(m?.expect?.keyword || "")}" placeholder="Welcome"></label>`}
+      <div class="err-msg" id="upE"></div>
+      <div class="modal-actions">${edit && !auto ? '<button type="button" class="btn danger ghost" id="upDel">Remove</button><span class="spacer"></span>' : ""}<button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn primary" id="upGo">${edit ? "Save" : "Start watching"}</button></div>
+    </form>`, (sc) => {
+    const q = (id) => sc.querySelector(id);
+    q("#upDel")?.addEventListener("click", async () => {
+      if (!confirm(`Stop watching ${m.name} and forget its history?`)) return;
+      try { await api(`/__gate/api/uptime/${encodeURIComponent(m.id)}`, { method: "DELETE" }); closeModal(); toast("Removed"); loadUptime(true); } catch (ex) { q("#upE").textContent = ex.message; }
+    });
+    q("#upF").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = { name: q("#upN").value.trim() || undefined, interval: Number(q("#upI").value), confirm: Number(q("#upC").value), slowMs: Number(q("#upS").value) };
+      if (!auto) { body.target = q("#upT").value.trim(); const k = q("#upK").value.trim(); if (k || edit) body.expect = k ? { ...(m?.expect || {}), keyword: k } : { ...(m?.expect || {}), keyword: undefined }; }
+      const b = q("#upGo"); b.disabled = true;
+      try {
+        await api(edit ? `/__gate/api/uptime/${encodeURIComponent(m.id)}` : "/__gate/api/uptime", { method: edit ? "PATCH" : "POST", body: JSON.stringify(body) });
+        closeModal(); toast(edit ? "Saved" : "Watching it"); loadUptime(true);
+      } catch (ex) { q("#upE").textContent = ex.message; b.disabled = false; }
+    });
+  });
+}
+// one monitor: 90 days at a glance, the last day's checks, its incidents
+async function upDetail(id) {
+  let x;
+  try { x = await api(`/__gate/api/uptime/${encodeURIComponent(id)}`); } catch (e) { toast(e.message); return; }
+  const m = x.monitor, [cls, word] = UP_ST[m.state] || ["idle", m.state];
+  const day = (d) => `<i class="up-day ${d.uptime == null ? "none" : d.uptime >= 99.9 ? "ok" : d.uptime >= 97 ? "warn" : "bad"}" title="${h(d.day)}: ${d.uptime == null ? "no checks" : pctTxt(d.uptime)}"></i>`;
+  const ms = x.history.map((p) => p.ms ?? null);
+  openModal(`<div class="up-detail"><div class="up-dh"><i class="dot ${cls}"></i><div><h2>${h(m.name)}</h2><span class="mono muted">${h(m.kind === "tunnel" ? m.tunnel?.url || m.target : m.target)}</span></div>
+      <span class="up-state ${cls}">${h(word)}</span></div>
+    <div class="up-cells"><div><span>24 hours</span><b>${pctTxt(m.uptime?.["24h"])}</b></div><div><span>7 days</span><b>${pctTxt(m.uptime?.["7d"])}</b></div><div><span>30 days</span><b>${pctTxt(m.uptime?.["30d"])}</b></div><div><span>90 days</span><b>${pctTxt(m.uptime?.["90d"])}</b></div><div><span>Average</span><b>${m.avgMs != null ? `${m.avgMs} ms` : "–"}</b></div></div>
+    <div class="up-k">The last 90 days</div><div class="up-days">${x.days.map(day).join("")}</div>
+    <div class="up-k">Response time, the last checks</div>${upSpark(ms.slice(-120)).replace('class="up-spark"', 'class="up-spark big"')}
+    <div class="up-k">Incidents</div>${x.incidents.length ? `<div class="up-incs">${x.incidents.slice(0, 12).map((i) => `<div class="${i.open ? "open" : ""}"><b>${i.open ? "Ongoing" : fmtMs(i.duration)}</b><span>${h(i.cause || i.kind)}</span><em>${new Date(i.start).toLocaleString()}</em></div>`).join("")}</div>` : '<p class="muted small">None. Not one.</p>'}
+    <div class="modal-actions"><button class="btn ghost" data-act="close">Close</button><span class="spacer"></span><button class="btn" data-act="up-check" data-id="${h(m.id)}">Check now</button><button class="btn" data-act="up-edit" data-id="${h(m.id)}">Change</button></div></div>`,
+    (sc) => sc.querySelector(".modal").classList.add("wide"));
+}
+// where alerts go besides the bell: a webhook, ntfy, Discord, Slack; quiet hours
+async function upAlerts() {
+  let a;
+  try { a = await api("/__gate/api/uptime/alerts"); } catch (e) { toast(e.message); return; }
+  const KINDS = { ntfy: "ntfy (phone push)", discord: "Discord", slack: "Slack", webhook: "A webhook (JSON)" };
+  const row = (c, i) => `<div class="up-ch" data-i="${i}"><select class="input sm" data-f="kind">${Object.entries(KINDS).map(([k, l]) => `<option value="${k}" ${c.kind === k ? "selected" : ""}>${h(l)}</option>`).join("")}</select>
+      <input class="input mono" data-f="url" value="${h(c.url || "")}" placeholder="${c.kind === "ntfy" ? "https://ntfy.sh/your-topic" : "https://…"}" spellcheck="false">
+      <label class="switch" title="On"><input type="checkbox" data-f="enabled" ${c.enabled !== false ? "checked" : ""}><i></i></label>
+      <button type="button" class="btn sm" data-ch="test">Test</button><button type="button" class="iconbtn danger" data-ch="rm" aria-label="Remove">${ICON.trash || "×"}</button></div>`;
+  const chans = (a.channels || []).map((c) => ({ ...c }));
+  openModal(`<h2>Alerts</h2><p class="muted">The bell always gets them. Send them somewhere else too: your phone (ntfy), Discord, Slack, or anything that takes a webhook.</p>
+    <div id="upChs">${chans.map(row).join("")}</div>
+    <button type="button" class="btn sm" id="upAddCh">${ICON.plus} Add a place</button>
+    <div class="row flexwrap up-quiet"><label class="row"><span class="switch"><input type="checkbox" id="upQ" ${a.quiet?.on ? "checked" : ""}><i></i></span><span>Quiet hours</span></label>
+      <input class="input sm" id="upQf" type="time" value="${h(a.quiet?.from || "22:00")}"><span class="faint">to</span><input class="input sm" id="upQt" type="time" value="${h(a.quiet?.to || "07:00")}"><span class="faint small">the bell still rings; the rest wait until morning</span></div>
+    <div class="err-msg" id="upAE"></div>
+    <div class="modal-actions"><button class="btn ghost" data-act="close">Cancel</button><button class="btn primary" id="upAS">Save</button></div>`, (sc) => {
+    const box = sc.querySelector("#upChs"), read = () => [...box.querySelectorAll(".up-ch")].map((r) => { const c = chans[Number(r.dataset.i)] || {}; return { ...c, kind: r.querySelector('[data-f="kind"]').value, url: r.querySelector('[data-f="url"]').value.trim(), enabled: r.querySelector('[data-f="enabled"]').checked }; });
+    sc.querySelector("#upAddCh").addEventListener("click", () => { const cur = read(); chans.length = 0; chans.push(...cur, { kind: "ntfy", url: "", enabled: true }); box.innerHTML = chans.map(row).join(""); });
+    box.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-ch]"); if (!b) return;
+      const i = Number(b.closest(".up-ch").dataset.i), cur = read();
+      if (b.dataset.ch === "rm") { cur.splice(i, 1); chans.length = 0; chans.push(...cur); box.innerHTML = chans.map(row).join(""); return; }
+      b.disabled = true; b.textContent = "Sending…";
+      try { const r = await api("/__gate/api/uptime/alerts/test", { method: "POST", body: JSON.stringify(cur[i].id && cur[i].url === chans[i].url ? { id: cur[i].id } : { channel: cur[i] }) }); toast(r.ok ? "Sent: check it arrived" : `Didn't go: ${r.error || r.status}`); }
+      catch (ex) { toast(ex.message); }
+      b.disabled = false; b.textContent = "Test";
+    });
+    sc.querySelector("#upAS").addEventListener("click", async () => {
+      try { await api("/__gate/api/uptime/alerts", { method: "PUT", body: JSON.stringify({ channels: read().filter((c) => c.url), quiet: { on: sc.querySelector("#upQ").checked, from: sc.querySelector("#upQf").value, to: sc.querySelector("#upQt").value } }) });
+        closeModal(); toast("Saved"); loadUptime(true); }
+      catch (ex) { sc.querySelector("#upAE").textContent = ex.message; }
+    });
+  });
+}
 
 // ------------------------------------------------------------------ the new-tunnel wizard
 // Three questions instead of a form: what goes online (what's running here, found for you), where it
@@ -1853,7 +1997,7 @@ P.on(document, "click", async (e) => {
   if (!el) return;
   const act = el.dataset.act;
   if (hooks.click && await hooks.click(act, el, e) === true) return;     // a theme's own controls
-  if (e.target.closest("[data-stop]") && act === "open") return;     // links/switches inside a card
+  if (e.target.closest("[data-stop]") && (act === "open" || act === "up-open")) return;     // links/switches inside a card or a row
   const port = Number(el.dataset.port || S.port);
   if (act === "integ" && e.target.closest("[data-stop]")) return;
   try {
@@ -1863,7 +2007,7 @@ P.on(document, "click", async (e) => {
                                           (p) => { if (p.self) go("integ", el.dataset.id); else window.open(p.url, "_blank", "noopener"); })) return;
     if (act === "open") go("detail", port);
     else if (act === "home") go("list");
-    else if (act === "tab") el.dataset.v === "x" ? go("x", el.dataset.id) : go(["forge", "addons", "shield", "machines"].includes(el.dataset.v) ? el.dataset.v : "list");
+    else if (act === "tab") el.dataset.v === "x" ? go("x", el.dataset.id) : go(["forge", "addons", "shield", "machines", "uptime"].includes(el.dataset.v) ? el.dataset.v : "list");
     else if (act.startsWith("fl-")) await FLEET.click(el, act);
     else if (act === "bridge-check") loadBridge(true);
     else if (act === "bridge-ask") bridgeAsk();
@@ -1914,6 +2058,11 @@ P.on(document, "click", async (e) => {
       S.reachBusy = false; render();
     }
     else if (act === "new") tunnelWizard();
+    else if (act === "up-add") upForm();
+    else if (act === "up-alerts") upAlerts();
+    else if (act === "up-open") upDetail(el.dataset.id);
+    else if (act === "up-edit") { closeModal(); upForm(UP.data?.monitors.find((m) => m.id === el.dataset.id)); }
+    else if (act === "up-check") { el.disabled = true; try { await api(`/__gate/api/uptime/${encodeURIComponent(el.dataset.id)}/check`, { method: "POST" }); toast("Checked"); } catch (ex) { toast(ex.message); } el.disabled = false; loadUptime(true); }
     else if (act === "site-new") tunnelForm(null, null, { site: true });
     else if (act === "close") closeModal();
     else if (act === "copy") { e.stopPropagation(); await navigator.clipboard.writeText(el.dataset.text); toast("Link copied"); }
@@ -2001,6 +2150,12 @@ P.on(document, "change", async (e) => {
     catch (ex) { hm.disabled = false; toast(ex.message); }
     return;
   }
+  const ut = e.target.closest('[data-act="up-toggle"]');
+  if (ut) {
+    try { await api(`/__gate/api/uptime/${encodeURIComponent(ut.dataset.id)}`, { method: "PATCH", body: JSON.stringify({ enabled: ut.checked }) }); toast(ut.checked ? "Watching it" : "Paused"); loadUptime(true); }
+    catch (ex) { ut.checked = !ut.checked; toast(ex.message); }
+    return;
+  }
   const el = e.target.closest('[data-act="toggle"]');
   if (!el) return;
   e.stopPropagation();
@@ -2035,7 +2190,7 @@ const K = { V, S, hooks, P, get app() { return app; }, $, h, api, go, render, dr
             downCards, loadDown, reachCard, pagesOn, isSite, panelCtx, wirePanels, loadPanels, siteRow, pagesCard, integCard, deskLinks, deskCard,
             addonHero, addonSteps, bridgePanel, adCard, foundRow, renderList0, card0, subtabs0, renderDetail0, renderInteg0, renderAddons0,
             renderAddon0, renderShield0, renderExt0, paint0, render0, transition0, spark0, bars0, lines0, toast0, tunnelForm, passwordForm,
-            confirmDelete, tunnelWizard, fbPanel, intelBadge, shieldBadge, bulwark, zoneName, defaultLabel, previewText, accessSeg, pwFields, wildNaming, patternHtml,
+            confirmDelete, tunnelWizard, renderUptime0, renderUptime, loadUptime, upBadge, upRow, UP, fbPanel, intelBadge, shieldBadge, bulwark, zoneName, defaultLabel, previewText, accessSeg, pwFields, wildNaming, patternHtml,
             AU, addonUpdCard, addonUpdClick, rootRun, rootChip, FLEET, distroLogo, distroLabel, chrome };
 applyExt("tunnels", await loadExt("tunnels"), K);
 

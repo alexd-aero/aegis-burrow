@@ -3106,7 +3106,7 @@ setTimeout(() => { if (relayWanted()) relayDoctor.run({ reason: "start" }).catch
 // whatever the user adds: a website, a LAN service, a port. Down and back up ring
 // the bell here, and go to the channels the user set (a webhook, ntfy, Discord,
 // Slack). The API is /__gate/api/uptime… (handleApi), signed in or with a key.
-const UPTIME_PAGE = "/__gate/tunnels#uptime";
+const UPTIME_PAGE = "/__gate/tunnels#/uptime";
 // No check or alert may knock on the gate's own doors on this machine: the
 // dashboard, the relay's ports, the edge, the serveo listener. (The control
 // socket is a Unix socket: an http or tcp check can't reach it at all.)

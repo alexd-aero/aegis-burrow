@@ -41,6 +41,9 @@ export function setLive(ok, text) {
 
 export const ago = (t) => { if (!t) return "never"; const s = Math.max(0, (Date.now() - t) / 1000); return s < 5 ? "now" : s < 60 ? Math.floor(s) + "s ago" : s < 3600 ? Math.floor(s / 60) + "m ago" : s < 86400 ? Math.floor(s / 3600) + "h ago" : Math.floor(s / 86400) + "d ago"; };
 
+// a notice logo that didn't load hides (inline onerror is refused by the content policy)
+addEventListener("error", (e) => { const t = e.target; if (t?.classList?.contains("nt-src")) t.style.visibility = "hidden"; }, true);
+
 export const ICONS = {
   arrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
@@ -110,7 +113,9 @@ export function dashSwitch(me) {
 const BELL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.4a6 6 0 1 0-12 0c0 4.6-1.4 6.4-2.6 7.6-.4.4-.1 1 .4 1h16.4c.5 0 .8-.6.4-1-1.2-1.2-2.6-3-2.6-7.6"/><path d="M10.2 20.2a2 2 0 0 0 3.6 0"/></svg>';
 const SRC = (s) => s === "aegis" ? "Aegis" : s.charAt(0).toUpperCase() + s.slice(1);
 const flagOf = (cc) => /^[A-Z]{2}$/.test(cc || "") ? String.fromCodePoint(...[...cc].map((c) => 127397 + c.charCodeAt(0))) : "";
-const srcLogo = (s) => s === "aegis" ? "/__gate/logos/aegis-burrow.svg" : `/__gate/api/addons/${encodeURIComponent(s)}/image`;
+// a notice's logo: Aegis's own parts (the gate, uptime, the relay) wear Aegis's; an addon its own
+const OWN_SOURCES = new Set(["aegis", "uptime", "relay", "burrow", "fleet", "updates"]);
+const srcLogo = (s) => OWN_SOURCES.has(s) ? "/__gate/logos/aegis-burrow.svg" : `/__gate/api/addons/${encodeURIComponent(s)}/image`;
 const dayOf = (t) => { const d = new Date(t), today = new Date(); const y = new Date(); y.setDate(today.getDate() - 1);
   return d.toDateString() === today.toDateString() ? "Today" : d.toDateString() === y.toDateString() ? "Yesterday" : d.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" }); };
 let nState = null, nTimer = null, nOpen = new Set();
@@ -158,7 +163,7 @@ function noticeCard(n) {
   const items = n.items || [], open = nOpen.has(n.id), shown = open ? items : items.slice(0, 4);
   const more = (n.total || items.length) - shown.length;
   return `<li class="nt-card2 ${h(n.level)}${n.read ? "" : " unread"}" data-id="${h(n.id)}">
-    <div class="nt-h"><img class="nt-src" src="${h(srcLogo(n.source))}" alt="" width="20" height="20" onerror="this.style.visibility='hidden'">
+    <div class="nt-h"><img class="nt-src" src="${h(srcLogo(n.source))}" alt="" width="20" height="20">
       <div class="nt-ht"><b>${h(n.title)}</b><span class="nt-meta">${h(SRC(n.source))} · ${h(ago(n.t))}${n.first && n.t - n.first > 60000 ? ` · since ${h(ago(n.first))}` : ""}</span></div>
       ${n.read ? "" : '<i class="nt-unread" title="Unread"></i>'}</div>
     ${n.body ? `<p class="nt-body">${h(n.body)}</p>` : ""}
@@ -195,7 +200,7 @@ function noticeBanner() {
   const el = document.createElement("section");
   el.className = "nt-banner"; el.dataset.id = b.id; el.dataset.t = String(b.t); el.setAttribute("role", "alert");
   const chips = (b.items || []).map((i) => `<span class="nt-pill">${flagOf(i.cc)} ${h(i.label)}</span>`).join("") + ((b.total || 0) > (b.items || []).length ? `<span class="nt-pill faint">+${b.total - b.items.length}</span>` : "");
-  el.innerHTML = `<div class="nt-bcard"><img class="nt-src" src="${h(srcLogo(b.source))}" alt="" width="28" height="28" onerror="this.style.visibility='hidden'">
+  el.innerHTML = `<div class="nt-bcard"><img class="nt-src" src="${h(srcLogo(b.source))}" alt="" width="28" height="28">
       <div class="nt-txt"><b>${h(b.title)}</b>${b.body ? `<p>${h(b.body)}</p>` : ""}${chips ? `<div class="nt-pills">${chips}</div>` : ""}<div class="nt-meta">${h(SRC(b.source))} · ${h(ago(b.t))}</div></div>
       <div class="nt-acts">${b.link ? `<a class="btn sm" href="${h(b.link)}">Open</a>` : ""}<button type="button" class="btn ghost sm" data-nt-dismiss>Dismiss</button></div></div>`;
   main.before(el);

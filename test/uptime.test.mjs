@@ -790,3 +790,17 @@ test("nodeFetch reads an HTTPS certificate's expiry, and a self-signed one fails
     u.stop();
   } finally { srv.close(); }
 });
+
+test("a tunnel switched off in Burrow rests: not down, and what was open ends quietly", async () => {
+  const { Uptime } = await import("../aegis/uptime.mjs");
+  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  let tunnels = [{ port: 5000, name: "Pi app", target: "127.0.0.1:5000", enabled: true, health: { up: false, ms: null, checked: Date.now() } }];
+  const u = new Uptime({ dataDir: mkdtempSync(join(tmpdir(), "up-off-")), log: () => {}, tunnels: () => tunnels, fetchImpl: async () => { throw new Error("no"); }, connectImpl: async () => { throw new Error("no"); } });
+  u.syncTunnels();
+  assert.equal(u.monitors().find((m) => m.id === "tunnel-5000").enabled, true);
+  tunnels = [{ ...tunnels[0], enabled: false }];
+  u.syncTunnels();
+  const m = u.monitors().find((x) => x.id === "tunnel-5000");
+  assert.equal(m.enabled, false, "a switched-off tunnel's monitor rests");
+  u.stop?.();
+});

@@ -501,7 +501,11 @@ export class Uptime {
       const m = /^tunnel-(\d+)$/.exec(id);
       if (!m) continue;
       const port = Number(m[1]);
-      if (seen.has(port)) { if (d.gone) { d.gone = null; this.reset(d); this.dirty(); } continue; }
+      if (seen.has(port)) {
+        if (d.gone) { d.gone = null; this.reset(d); this.dirty(); }
+        if (seen.get(port).enabled === false && d.incidents?.some((i) => !i.end)) { this.closeAll({ id, name: `port ${port}` }, d, t, "paused"); this.dirty(); }     // switched off in Burrow: what was open ends quietly
+        continue;
+      }
       if (!d.gone) { d.gone = t; this.closeAll({ id, name: `port ${port}` }, d, t, "gone"); this.dirty(); }
       else if (t - d.gone > TUNNEL_GRACE) { this.data.delete(id); this.next.delete(id); delete this.tunnelPrefs[port]; this.dirty(); }
     }
@@ -510,7 +514,8 @@ export class Uptime {
     const p = this.tunnelPrefs[port] || {};
     return { id: `tunnel-${port}`, kind: "tunnel", port, target: String(port),
              name: p.name || clean(tn.name, 80) || `port ${port}`, interval: p.interval || DEFAULTS.interval, confirm: p.confirm || DEFAULTS.confirm,
-             slowMs: p.slowMs ?? DEFAULTS.slowMs, enabled: p.enabled !== false,
+             // a tunnel switched off in Burrow isn't down: its monitor rests until the tunnel is back on
+             slowMs: p.slowMs ?? DEFAULTS.slowMs, enabled: p.enabled !== false && tn.enabled !== false,
              tunnel: { port, target: tn.target || null, url: tn.url || null, enabled: tn.enabled !== false } };
   }
   monitors() {
