@@ -1676,7 +1676,7 @@ function cleanHome(h) {
   };
 }
 // Home's widgets: which show, in what order, and the place for the weather
-const WIDGET_IDS = ["weather", "machine", "storage", "network", "machines"];
+const WIDGET_IDS = ["weather", "machine", "storage", "network", "machines", "uptime"];
 function cleanWidgets(w) {
   if (!w || typeof w !== "object") return { on: WIDGET_IDS.slice(), weather: null };
   const on = (Array.isArray(w.on) ? w.on : WIDGET_IDS).filter((x, i, a) => WIDGET_IDS.includes(x) && a.indexOf(x) === i);
@@ -1684,7 +1684,9 @@ function cleanWidgets(w) {
   const weather = p && Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
     ? { name: str(p.name, 80) || `${lat.toFixed(2)}, ${lon.toFixed(2)}`, lat: Math.round(lat * 1e4) / 1e4, lon: Math.round(lon * 1e4) / 1e4, units: p.units === "f" ? "f" : "c" }
     : null;
-  return { on, weather };
+  // which widgets there were when this was saved: one added later shows until you say otherwise
+  const known = Array.isArray(w.known) ? w.known.filter((x) => WIDGET_IDS.includes(x)) : ["weather", "machine", "storage", "network", "machines"];
+  return { on, weather, known: [...new Set([...known, ...(w.saving ? WIDGET_IDS : [])])] };
 }
 
 function savePrefs(p) {

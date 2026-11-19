@@ -10,6 +10,7 @@ export const WIDGETS = [
   ["storage", "Storage", "Every disk and how full it is"],
   ["network", "Network", "What's going in and out right now"],
   ["machines", "Linked machines", "Your other machines at a glance"],
+  ["uptime", "Uptime", "What's up, what's down, from Burrow's watch"],
 ];
 export const W = { snap: null, weather: null, wErr: null, timer: null, wTimer: null, box: null, prefs: null, searching: false, places: null, alive: () => true };
 
@@ -121,6 +122,14 @@ function networkBody(n) {
     <div class="nt-sparks">${spark(n.spark.rx, "rx", { max: top })}${spark(n.spark.tx, "tx", { max: top })}</div>
     <div class="wg-foot"><span class="mono">${h(n.iface)}</span><span>${fmtBytes(n.totalRx, 0)} in · ${fmtBytes(n.totalTx, 0)} out</span></div>`;
 }
+function uptimeBody(u) {
+  if (!u) return '<div class="wg-wait"><span class="spin"></span></div>';
+  const s = u.summary, bad = u.monitors.filter((m) => m.enabled && (m.state === "down" || m.state === "degraded")).slice(0, 4);
+  const avg = (() => { const v = u.monitors.filter((m) => m.enabled && m.uptime?.["24h"] != null).map((m) => m.uptime["24h"]); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; })();
+  return `<div class="ut-now"><div class="${s.down ? "bad" : s.degraded ? "warn" : "ok"}"><b>${s.down ? `${s.down} down` : s.degraded ? `${s.degraded} slow` : "All up"}</b><span>${s.up} of ${s.total - s.paused} up · ${avg == null ? "–" : `${avg.toFixed(avg >= 99.9 ? 2 : 1)}%`} today</span></div></div>
+    ${bad.length ? `<div class="ut-bad">${bad.map((m) => `<a href="/__gate/tunnels#/uptime"><i class="dot ${m.state === "down" ? "err" : "warn"}"></i><b>${h(m.name)}</b><span>${h(m.state === "down" ? m.cause || "down" : `slow · ${m.ms} ms`)}</span></a>`).join("")}</div>` : ""}
+    <div class="wg-foot"><a class="wg-link" href="/__gate/tunnels#/uptime">Open Uptime →</a><span>${s.total} watched</span></div>`;
+}
 function machinesBody(list) {
   if (!list?.length) return '<p class="muted small">No linked machines yet. <a class="link" href="/__gate/tunnels#/machines">Link one</a> and it shows here.</p>';
   return `<div class="ms-list">${list.map((m) => { const mem = pct(m.memUsed, m.memTotal), load = m.load != null && m.cores ? Math.round((m.load / m.cores) * 100) : null;
@@ -133,6 +142,7 @@ const ICONS = {
   weather: '<path d="M12 3v2M5.6 5.6l1.4 1.4M3 12h2M17 7a5 5 0 1 0-8 6"/><path d="M9 20h9a4 4 0 0 0 .4-8 6 6 0 0 0-11.4 1.5A3.3 3.3 0 0 0 9 20Z"/>',
   machine: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 1.5V4M15 1.5V4M9 20v2.5M15 20v2.5M1.5 9H4M1.5 15H4M20 9h2.5M20 15h2.5"/>',
   storage: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  uptime: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>',
   network: '<path d="M7 4v13M3.5 13.5 7 17l3.5-3.5M17 20V7M13.5 10.5 17 7l3.5 3.5"/>',
   machines: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
 };
@@ -148,10 +158,13 @@ export function widgetHtml(id) {
   if (id === "storage") return head(id, "Storage") + storageBody(s.disks);
   if (id === "network") return head(id, "Network") + networkBody(s.network);
   if (id === "machines") return head(id, "Linked machines") + machinesBody(s.machines);
+  if (id === "uptime") return head(id, "Uptime") + uptimeBody(W.uptime);
   return "";
 }
 export const shown = () => {
-  const on = W.prefs?.on || WIDGETS.map(([id]) => id);
+  const all = WIDGETS.map(([id]) => id), known = W.prefs?.known || [];
+  // what you switched on, and any widget newer than your choice
+  const on = W.prefs?.on ? all.filter((id) => W.prefs.on.includes(id) || !known.includes(id)) : all;
   return on.filter((id) => id !== "machines" || (W.snap?.machines || []).length);
 };
 // the cards, made once; their insides repaint (focus in the place search survives)
@@ -175,6 +188,8 @@ export function paint() {
 async function refresh() {
   if (!W.alive() || document.hidden) return;
   try { W.snap = await api("/__gate/api/widgets"); paint(); } catch { /* the next one */ }
+  // Uptime moves slower: every 15 s is plenty
+  if (shown().includes("uptime") && Date.now() - (W.upAt || 0) > 15000) { W.upAt = Date.now(); try { W.uptime = await api("/__gate/api/uptime"); paint(); } catch { /* none here */ } }
 }
 export async function loadWeather(force = false) {
   if (!W.prefs?.weather || (!force && W.weather && Date.now() - W.weather.at < 9 * 60e3)) return;
@@ -182,7 +197,7 @@ export async function loadWeather(force = false) {
   paint();
 }
 async function savePlace(place) {
-  const home = { ...(W.me?.home || {}), widgets: { on: W.prefs?.on || WIDGETS.map(([id]) => id), weather: place } };
+  const home = { ...(W.me?.home || {}), widgets: { on: shown(), weather: place, known: W.prefs?.known, saving: true } };
   W.me = await post("/__gate/api/prefs", { home });
   W.prefs = W.me.home?.widgets || W.prefs; W.weather = null; W.searching = false; W.places = null;
   paint(); loadWeather(true);

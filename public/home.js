@@ -209,7 +209,7 @@ function draft() {
   const me = S.me, home = me.home || {};
   const w = home.widgets || {};
   return {
-    wOn: w.on || WG.WIDGETS.map(([id]) => id), weather: w.weather || null, units: w.weather?.units || "c",
+    wOn: WG.WIDGETS.map(([id]) => id).filter((id) => !w.on || w.on.includes(id) || !(w.known || []).includes(id)), weather: w.weather || null, units: w.weather?.units || "c",
     greeting: home.greeting || "", tagline: home.tagline || "", cols: colsOf(home), background: home.background || "nature",
     showBanners: home.showBanners !== false, links: (home.links || []).map((l) => ({ ...l })),
     tiles: arranged(me, home).map((t) => ({ id: t.id, title: t.title, text: t.text, hidden: t.hidden, link: !!t.link,
@@ -303,7 +303,7 @@ async function save() {
   const bad = d.links.find((l) => !/^(https?:\/\/\S+|\/\S*)$/.test(l.url || ""));
   if (bad) { toast(`"${bad.title}" needs an address (https://… or /path)`); return; }
   const home = { greeting: d.greeting, tagline: d.tagline, cols: d.cols, background: d.background, showBanners: d.showBanners,
-                 widgets: { on: d.wOn, weather: d.weather ? { ...d.weather, units: d.units } : null },
+                 widgets: { on: d.wOn, weather: d.weather ? { ...d.weather, units: d.units } : null, saving: true },
                  order: d.tiles.map((t) => t.id), hidden: d.tiles.filter((t) => t.hidden).map((t) => t.id), titles, texts, links: d.links };
   try { await post("/__gate/api/prefs", { home }); if (S.me) S.me.home = { ...(S.me.home || {}), ...home }; closePanel(); toast("Dashboard saved"); render(); }
   catch (e) { toast(e.message); }
