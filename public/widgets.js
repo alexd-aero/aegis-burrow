@@ -67,21 +67,37 @@ const clockOf = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toL
 const agoOf = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : `${m} min ago`; };
 const dayOf = (iso, i) => (i === 0 ? "Today" : new Date(iso + "T12:00").toLocaleDateString([], { weekday: "short" }));
 
+const compass = (d) => d == null ? "" : ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((d % 360) + 360) % 360 / 45) % 8];
+const uvWord = (u) => u == null ? "–" : `${Math.round(u)} ${u < 3 ? "low" : u < 6 ? "moderate" : u < 8 ? "high" : u < 11 ? "very high" : "extreme"}`;
+const alertRow = (a) => `<div class="wx-alert lv-${h(a.level)}" title="${h([a.headline, a.instruction].filter(Boolean).join("\n\n"))}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4M12 17h.01"/></svg>
+    <b>${h(a.event)}</b><span>${a.expires ? `until ${h(clockOf(a.expires))}` : ""}</span></div>`;
 function weatherBody() {
   const place = W.prefs?.weather;
   if (!place || W.searching) return placePicker(place);
-  if (W.wErr && !W.weather) return `<p class="muted small">${h(W.wErr)}</p><button type="button" class="btn sm" data-wg="place">Pick another place</button>`;
+  if (W.wErr && !W.weather) return `<div class="wg-mid"><p class="muted small">${h(W.wErr)}</p><button type="button" class="btn sm" data-wg="place">Pick another place</button></div>`;
   const x = W.weather;
   if (!x) return '<div class="wg-wait"><span class="spin"></span></div>';
-  const n = x.now, today = x.days[0] || {};
-  return `<div class="wx-now">
+  const n = x.now, today = x.days[0] || {}, f = x.units === "f";
+  const lo = Math.min(...x.days.map((d) => d.lo)), hi = Math.max(...x.days.map((d) => d.hi)), span = Math.max(1, hi - lo);
+  const alerts = x.alerts?.items || [];
+  return `${alerts.length ? `<div class="wx-alerts">${alerts.slice(0, 2).map(alertRow).join("")}</div>` : ""}
+    <div class="wx-now">
       <div class="wx-ico k-${kind(n.code)}${n.day ? "" : " night"}">${weatherIcon(n.code, n.day)}</div>
-      <div class="wx-t"><b>${deg(n.temp)}</b><span>${h(WORDS[n.code] || "")}</span></div>
-      <div class="wx-meta"><span>Feels ${deg(n.feels)}</span><span>H ${deg(today.hi)} · L ${deg(today.lo)}</span><span>${h(Math.round(n.wind ?? 0))} ${x.units === "f" ? "mph" : "km/h"} · ${h(n.humidity ?? "–")}%</span></div>
+      <div class="wx-t"><b>${deg(n.temp)}</b><span>${h(WORDS[n.code] || "")}</span><em>Feels ${deg(n.feels)} · H ${deg(today.hi)} · L ${deg(today.lo)}</em></div>
+      <dl class="wx-facts">
+        <div><dt>Wind</dt><dd>${h(Math.round(n.wind ?? 0))} ${f ? "mph" : "km/h"} ${compass(n.windDir)}${n.gusts != null && n.gusts > (n.wind ?? 0) + 5 ? ` <small>gusts ${Math.round(n.gusts)}</small>` : ""}</dd></div>
+        <div><dt>Humidity</dt><dd>${h(n.humidity ?? "–")}%</dd></div>
+        <div><dt>UV index</dt><dd>${h(uvWord(n.uv ?? today.uv))}</dd></div>
+        <div><dt>Rain today</dt><dd>${h(today.pop ?? 0)}%${today.rain ? ` <small>${h(today.rain)} ${f ? "in" : "mm"}</small>` : ""}</dd></div>
+        <div><dt>Sunrise</dt><dd>${h(clockOf(today.sunrise))}</dd></div>
+        <div><dt>Sunset</dt><dd>${h(clockOf(today.sunset))}</dd></div>
+      </dl>
     </div>
-    <div class="wx-hours">${x.hours.slice(0, 8).map((hr) => `<div><span>${h(hourOf(hr.t))}</span>${weatherIcon(hr.code, true)}<b>${deg(hr.temp)}</b>${hr.pop ? `<i>${hr.pop}%</i>` : "<i></i>"}</div>`).join("")}</div>
-    <div class="wx-days">${x.days.slice(0, 6).map((d, i) => `<div><span>${h(dayOf(d.t, i))}</span>${weatherIcon(d.code, true)}<b>${deg(d.hi)}</b><em>${deg(d.lo)}</em></div>`).join("")}</div>
-    <div class="wg-foot wx-foot"><span>${today.sunrise ? `↑ ${h(clockOf(today.sunrise))} · ↓ ${h(clockOf(today.sunset))}` : ""}${today.pop != null ? ` · rain ${today.pop}%` : ""}</span><span>Open-Meteo · ${h(agoOf(x.at))}</span></div>`;
+    <div class="wx-hours">${x.hours.map((hr, i) => `<div><span>${i ? h(hourOf(hr.t)) : "Now"}</span>${weatherIcon(hr.code, hr.day !== false)}<b>${deg(hr.temp)}</b><i>${hr.pop >= 10 ? `${hr.pop}%` : ""}</i></div>`).join("")}</div>
+    <div class="wx-days" data-fit>${x.days.map((d, i) => `<div><span class="d">${h(dayOf(d.t, i))}</span><span class="i">${weatherIcon(d.code, true)}</span><span class="p">${d.pop >= 10 ? `${d.pop}%` : ""}</span>
+      <em>${deg(d.lo)}</em><span class="r"><i style="left:${(((d.lo - lo) / span) * 100).toFixed(1)}%;right:${(((hi - d.hi) / span) * 100).toFixed(1)}%"></i></span><b>${deg(d.hi)}</b></div>`).join("")}</div>
+    <div class="wg-foot wx-foot"><span>Open-Meteo${x.alerts?.supported ? " · NWS alerts" : ""}</span><span>${h(agoOf(x.at))}</span></div>`;
 }
 function placePicker(place) {
   return `<form class="wx-pick" data-wg-form="place" autocomplete="off">
@@ -105,36 +121,127 @@ function machineBody(m) {
         <div class="mc-chips">${m.tempC != null ? `<span class="chip ${tempLevel(m.tempC)}">${Math.round(m.tempC)}°C</span>` : ""}<span class="chip">up ${fmtUptime(m.uptime)}</span><span class="chip">load ${h(m.load[0])}</span></div>
       </div>
     </div>
-    ${spark(m.spark.cpu, "cpu", { max: 1 })}
+    <div class="wg-graph"><span class="wg-legend"><i class="cpu"></i>CPU <i class="mem"></i>Memory</span>${spark(m.spark.cpu, "cpu", { max: 1 })}${spark(m.spark.mem, "mem", { max: 1 })}</div>
     <div class="wg-foot"><span>${h(m.model || m.os)}</span><span>${h(m.cores)} cores · ${h(m.arch)}</span></div>`;
 }
 function storageBody(list) {
   if (!list) return '<div class="wg-wait"><span class="spin"></span></div>';
   if (!list.length) return '<p class="muted small">No disks to show here.</p>';
-  return `<div class="st-list">${list.map((d) => { const p = pct(d.used, d.total);
-    return `<div class="st-row"><div class="st-k"><b>${h(d.mount === "/" ? "System" : d.mount.split("/").pop() || d.mount)}</b><span class="mono">${h(d.mount)}</span><em>${p}%</em></div>
-      ${bar(p, level(p, 85, 95))}<div class="st-n"><span>${fmtBytes(d.used)} used</span><span>${fmtBytes(d.free)} free of ${fmtBytes(d.total, 0)}</span></div></div>`; }).join("")}</div>`;
+  const [main, ...rest] = list, mp = pct(main.used, main.total);
+  const name = (d) => d.mount === "/" ? "System" : d.mount.split("/").pop() || d.mount;
+  const top = Math.max(1, ...main.spark.r.map((x, i) => Math.max(x || 0, main.spark.w[i] || 0)));
+  const bps = (n) => n == null ? "–" : `${fmtBytes(n)}/s`;
+  return `<div class="st-hero">
+      <div class="mc-ring">${ring(mp, level(mp, 85, 95))}<div><b>${mp}%</b><span>used</span></div></div>
+      <div class="st-facts"><b>${h(name(main))}</b><span class="mono">${h(main.device)} · ${h(main.type)}</span>
+        <div class="st-n"><span><b>${fmtBytes(main.used)}</b> used</span><span><b>${fmtBytes(main.free)}</b> free</span><span>${fmtBytes(main.total, 0)} in all</span></div></div>
+    </div>
+    ${rest.length ? `<div class="st-list" data-fit>${rest.map((d) => { const p = pct(d.used, d.total);
+      return `<div class="st-row"><div class="st-k"><b>${h(name(d))}</b><span class="mono">${h(d.mount)}</span><em>${p}%</em></div>${bar(p, level(p, 85, 95))}
+        <div class="st-n"><span>${fmtBytes(d.used)} used</span><span>${fmtBytes(d.free)} free of ${fmtBytes(d.total, 0)}</span></div></div>`; }).join("")}</div>` : ""}
+    <div class="st-io"><div><span>Reading</span><b>${bps(main.io?.r)}</b></div><div class="w"><span>Writing</span><b>${bps(main.io?.w)}</b></div></div>
+    <div class="wg-graph">${spark(main.spark.r, "rd", { max: top })}${spark(main.spark.w, "wr", { max: top })}</div>
+    <div class="wg-foot"><span>${list.length} disk${list.length === 1 ? "" : "s"} · ${h(main.device)} activity</span><span>${fmtBytes(list.reduce((a, d) => a + d.free, 0))} free in all</span></div>`;
 }
 function networkBody(n) {
   if (!n) return '<div class="wg-wait"><span class="spin"></span></div>';
   const both = n.spark.rx.map((x, i) => Math.max(x || 0, n.spark.tx[i] || 0)), top = Math.max(1, ...both);
   return `<div class="nt-now"><div class="down"><span>↓ Down</span><b>${fmtRate(n.rx)}</b></div><div class="up"><span>↑ Up</span><b>${fmtRate(n.tx)}</b></div></div>
-    <div class="nt-sparks">${spark(n.spark.rx, "rx", { max: top })}${spark(n.spark.tx, "tx", { max: top })}</div>
+    <div class="wg-graph">${spark(n.spark.rx, "rx", { max: top })}${spark(n.spark.tx, "tx", { max: top })}</div>
     <div class="wg-foot"><span class="mono">${h(n.iface)}</span><span>${fmtBytes(n.totalRx, 0)} in · ${fmtBytes(n.totalTx, 0)} out</span></div>`;
 }
 function uptimeBody(u) {
   if (!u) return '<div class="wg-wait"><span class="spin"></span></div>';
-  const s = u.summary, bad = u.monitors.filter((m) => m.enabled && (m.state === "down" || m.state === "degraded")).slice(0, 4);
-  const avg = (() => { const v = u.monitors.filter((m) => m.enabled && m.uptime?.["24h"] != null).map((m) => m.uptime["24h"]); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; })();
+  const s = u.summary, on = u.monitors.filter((m) => m.enabled);
+  if (!on.length) return `<div class="wg-mid"><p class="muted small">Nothing is watched yet. Burrow watches every tunnel you turn it on for.</p><a class="btn sm" href="/__gate/tunnels#/uptime">Open Uptime</a></div>`;
+  const rank = (m) => (m.state === "down" ? 0 : m.state === "degraded" ? 1 : 2);
+  const avg = (() => { const v = on.filter((m) => m.uptime?.["24h"] != null).map((m) => m.uptime["24h"]); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; })();
   return `<div class="ut-now"><div class="${s.down ? "bad" : s.degraded ? "warn" : "ok"}"><b>${s.down ? `${s.down} down` : s.degraded ? `${s.degraded} slow` : "All up"}</b><span>${s.up} of ${s.total - s.paused} up · ${avg == null ? "–" : `${avg.toFixed(avg >= 99.9 ? 2 : 1)}%`} today</span></div></div>
-    ${bad.length ? `<div class="ut-bad">${bad.map((m) => `<a href="/__gate/tunnels#/uptime"><i class="dot ${m.state === "down" ? "err" : "warn"}"></i><b>${h(m.name)}</b><span>${h(m.state === "down" ? m.cause || "down" : `slow · ${m.ms} ms`)}</span></a>`).join("")}</div>` : ""}
+    <div class="ut-list" data-fit>${on.slice().sort((a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name))).map((m) => `<a href="/__gate/tunnels#/uptime" title="${h(`${m.name}: ${m.state === "down" ? m.cause || "down" : m.state}${m.ms != null ? ` · ${m.ms} ms` : ""}`)}">
+      <i class="dot ${m.state === "down" ? "err" : m.state === "degraded" ? "warn" : m.state === "up" ? "ok" : "idle"}"></i><b>${h(m.name)}</b>
+      <span>${m.state === "down" ? h(m.cause || "down") : m.ms != null ? `${h(m.ms)} ms` : ""}</span><em>${m.uptime?.["24h"] != null ? `${m.uptime["24h"].toFixed(m.uptime["24h"] >= 99.95 ? 0 : 1)}%` : ""}</em></a>`).join("")}</div>
     <div class="wg-foot"><a class="wg-link" href="/__gate/tunnels#/uptime">Open Uptime →</a><span>${s.total} watched</span></div>`;
 }
 function machinesBody(list) {
   if (!list?.length) return '<p class="muted small">No linked machines yet. <a class="link" href="/__gate/tunnels#/machines">Link one</a> and it shows here.</p>';
-  return `<div class="ms-list">${list.map((m) => { const mem = pct(m.memUsed, m.memTotal), load = m.load != null && m.cores ? Math.round((m.load / m.cores) * 100) : null;
+  return `<div class="ms-list" data-fit>${list.map((m) => { const mem = pct(m.memUsed, m.memTotal), load = m.load != null && m.cores ? Math.round((m.load / m.cores) * 100) : null;
     return `<a class="ms-row" href="/__gate/tunnels#/machines"><i class="dot ${m.up ? "ok" : "err"}"></i><b>${h(m.name)}</b>
-      <span>${load == null ? "" : `load ${load}%`}</span><span>${mem == null ? "" : `mem ${mem}%`}</span><span>${m.tempC == null ? "" : `${Math.round(m.tempC)}°C`}</span></a>`; }).join("")}</div>`;
+      <span>${load == null ? "" : `load ${load}%`}</span><span>${mem == null ? "" : `mem ${mem}%`}</span><span>${m.tempC == null ? "" : `${Math.round(m.tempC)}°C`}</span></a>`; }).join("")}</div>
+    <div class="wg-foot"><span>${list.filter((m) => m.up).length} of ${list.length} online</span><a class="wg-link" href="/__gate/tunnels#/machines">All machines →</a></div>`;
+}
+
+// ------------------------------------------------------------------ fitting the screen
+// The board fills the screen under the header: as many columns as suit the width, rows that
+// share the height left, the weather twice the size of the rest, and every row full (a card
+// next to a gap grows into it). Phones get one column at each card's own height.
+const GAP = 14, MINROW = 200, MAXROW = 620, NARROW = 700;
+export function pack(ids, cols) {
+  const order = ids.includes("weather") ? ["weather", ...ids.filter((x) => x !== "weather")] : ids.slice();
+  const grid = [], at = {};
+  const taken = (r, c) => !!grid[r]?.[c];
+  for (const id of order) {
+    const [w, hgt] = id === "weather" ? (cols >= 3 ? [2, 2] : [cols, 1]) : [1, 1];
+    find: for (let r = 0; r < 64; r++) for (let c = 0; c + w <= cols; c++) {
+      let ok = true;
+      for (let y = r; y < r + hgt && ok; y++) for (let x = c; x < c + w; x++) if (taken(y, x)) { ok = false; break; }
+      if (!ok) continue;
+      for (let y = r; y < r + hgt; y++) { grid[y] ||= []; for (let x = c; x < c + w; x++) grid[y][x] = id; }
+      at[id] = { r, c, w, h: hgt };
+      break find;
+    }
+  }
+  let empty = 0;
+  for (let r = 0; r < grid.length; r++) for (let c = 0; c < cols; c++) {
+    if (taken(r, c)) continue;
+    const left = c > 0 ? grid[r][c - 1] : null;
+    if (left && at[left].h === 1) { at[left].w++; grid[r][c] = left; } else empty++;
+  }
+  return { at, rows: grid.length, empty };
+}
+export function plan(ids, width, height) {
+  if (!ids.length) return null;
+  if (width < NARROW) return { cols: 1 };
+  let best = null;
+  for (let cols = 2; cols <= 6; cols++) {
+    const colW = (width - GAP * (cols - 1)) / cols;
+    if (colW < 250 && best) break;
+    const { at, rows, empty } = pack(ids, cols);
+    const fit = (height - GAP * (rows - 1)) / rows, rowH = Math.max(MINROW, Math.min(MAXROW, fit));
+    let score = Math.abs(Math.log(colW / rowH / 1.3)) + empty * 0.8;
+    if (fit < MINROW) score += (MINROW - fit) / 45;           // it would have to scroll
+    if (!best || score < best.score) best = { cols, rows, rowH: Math.floor(rowH), at, score };
+  }
+  return best;
+}
+function layout() {
+  const box = W.box;
+  if (!box?.isConnected || box.hidden) return;
+  const ids = shown(), top = box.getBoundingClientRect().top + scrollY;
+  const p = plan(ids, box.clientWidth, innerHeight - top - 20);
+  const key = p ? JSON.stringify([p.cols, p.rows, p.rowH, p.at]) : "";
+  if (box.dataset.plan !== key) {
+    box.dataset.plan = key;
+    const stack = !p || p.cols === 1;
+    box.classList.toggle("stack", stack); box.classList.toggle("fit", !stack);
+    box.style.gridTemplateColumns = stack ? "" : `repeat(${p.cols}, minmax(0, 1fr))`;
+    box.style.gridTemplateRows = stack ? "" : `repeat(${p.rows}, ${p.rowH}px)`;
+    for (const el of box.querySelectorAll("[data-w]")) {
+      const q = !stack && p.at[el.dataset.w];
+      el.style.gridArea = q ? `${q.r + 1} / ${q.c + 1} / span ${q.h} / span ${q.w}` : "";
+      el.dataset.span = q ? `${q.w}x${q.h}` : "";
+    }
+  }
+  fitLists();
+}
+// lists show as many rows as fit their card, never half a row
+function fitLists() {
+  for (const list of W.box.querySelectorAll("[data-fit]")) {
+    const kids = [...list.children];
+    for (const k of kids) k.hidden = false;
+    if (W.box.classList.contains("stack")) continue;
+    const room = list.clientHeight;
+    for (const k of kids) if (k.offsetTop + k.offsetHeight > room + 1) k.hidden = true;
+  }
 }
 
 // ------------------------------------------------------------------ drawing
@@ -167,21 +274,25 @@ export const shown = () => {
   const on = W.prefs?.on ? all.filter((id) => W.prefs.on.includes(id) || !known.includes(id)) : all;
   return on.filter((id) => id !== "machines" || (W.snap?.machines || []).length);
 };
-// the cards, made once; their insides repaint (focus in the place search survives)
+// the cards, made once; their insides repaint when what they show changed (a scrolled hour
+// strip stays where it was; focus in the place search survives)
 export function paint() {
   const box = W.box; if (!box) return;
   const ids = shown();
   if (box.dataset.ids !== ids.join(",")) {
-    box.dataset.ids = ids.join(",");
+    box.dataset.ids = ids.join(","); box.dataset.plan = "";
     box.innerHTML = ids.map((id) => `<section class="card lit wg wg-${id}" data-w="${id}"></section>`).join("");
   }
   box.hidden = !ids.length;
-  // weather tall on the left beside this machine and the network; storage and machines run full width
-  box.classList.toggle("bento", ids.includes("weather") && ids.filter((x) => x === "machine" || x === "network").length === 2);
   for (const el of box.querySelectorAll("[data-w]")) {
     if (el.contains(document.activeElement) && document.activeElement.id === "wxQ") continue;
-    el.innerHTML = widgetHtml(el.dataset.w);
+    const html = widgetHtml(el.dataset.w);
+    if (el._html === html) continue;
+    const strip = el.querySelector(".wx-hours"), x = strip?.scrollLeft || 0;
+    el._html = html; el.innerHTML = html;
+    if (x) { const s2 = el.querySelector(".wx-hours"); if (s2) s2.scrollLeft = x; }
   }
+  layout();
 }
 
 // ------------------------------------------------------------------ keeping it fresh
@@ -228,6 +339,13 @@ export function start({ box, me, alive }) {
       try { W.places = (await api(`/__gate/api/widgets/places?q=${encodeURIComponent(q)}`)).places; } catch (ex) { toast(ex.message); W.places = []; }
       const was = q; paint(); const i = $("#wxQ"); if (i) { i.value = was; }
     });
+  }
+  if (!W.watching) {
+    W.watching = true;
+    addEventListener("resize", () => { if (W.box?.isConnected) layout(); });
+    // something above the board grew or shrank (a banner, the chips): fit again
+    new ResizeObserver(() => { if (W.box?.isConnected) layout(); }).observe(document.documentElement);
+    document.fonts?.ready.then(() => W.box?.isConnected && layout());
   }
   paint(); refresh(); loadWeather();
   clearInterval(W.timer); W.timer = setInterval(refresh, 3000);

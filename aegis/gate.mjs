@@ -681,6 +681,7 @@ const fleet = new Fleet({
 });
 // Home's widgets read this machine and the linked ones (aegis/widgets.mjs)
 const widgets = new Widgets({ log, fleet });
+widgets.touch();                                    // the graphs fill from the start
 const mdns = new Mdns({ log, names: () => localNames() });
 // linked machines' agents: the way in when SSH can't reach them directly (aegis/fleet-agent.mjs)
 const fleetAgents = new AgentHub({ fleet, log,
@@ -2090,7 +2091,10 @@ async function handleApi(req, res, path, url) {
     if (path === "/__gate/api/widgets/weather" && req.method === "GET") {
       const saved = (settings.get("home") || {}).widgets?.weather || {};
       const q = url.searchParams, place = q.has("lat") ? { lat: q.get("lat"), lon: q.get("lon"), units: q.get("units") || saved.units } : saved;
-      try { return sendJson(res, 200, { place: q.has("lat") ? null : saved.name ? saved : null, ...(await widgets.weather(place)) }); }
+      try {
+        const [w, alerts] = await Promise.all([widgets.weather(place), widgets.alerts(place).catch(() => ({ supported: false, items: [] }))]);
+        return sendJson(res, 200, { place: q.has("lat") ? null : saved.name ? saved : null, ...w, alerts });
+      }
       catch (e) { return sendJson(res, 400, { error: e.message }); }
     }
     if (path === "/__gate/api/widgets/places" && req.method === "GET") {

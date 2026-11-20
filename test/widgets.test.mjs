@@ -1,7 +1,7 @@
 // Home's widgets: the disks worth showing, and the weather read from Open-Meteo's answer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { disks, Widgets } from "../aegis/widgets.mjs";
+import { Widgets, disks, parsePlace, parseAlerts } from "../aegis/widgets.mjs";
 
 test("disks: real filesystems once each, never tmpfs, snaps, docker or /boot", () => {
   const mounts = ["/dev/nvme0n1p2 / ext4 rw 0 0", "/dev/nvme0n1p1 /boot/firmware vfat rw 0 0", "tmpfs /run tmpfs rw 0 0",
@@ -40,4 +40,34 @@ test("weather: Open-Meteo's answer becomes now, hours and days, kept 10 minutes 
   await w.weather({ lat: 64.1466, lon: -21.9426, units: "f" });
   assert.equal(asked, 1, "the second ask is the kept answer");
   await assert.rejects(w.weather({ lat: 99, lon: 0 }), /Pick a place/);
+});
+
+test("places: a US state at the end narrows the search (gweather's way)", async () => {
+  assert.deepEqual(parsePlace("Apex, NC"), { city: "Apex", state: "North Carolina" });
+  assert.deepEqual(parsePlace("raleigh north carolina"), { city: "raleigh", state: "North Carolina" });
+  assert.deepEqual(parsePlace("London"), { city: "London", state: null });
+  const asked = [];
+  const fetchImpl = async (u) => { asked.push(u); return { ok: true, json: async () => ({ results: [
+    { name: "Apex", admin1: "California", country: "United States", country_code: "US", latitude: 33.1, longitude: -117.1 },
+    { name: "Apex", admin1: "North Carolina", country: "United States", country_code: "US", latitude: 35.73, longitude: -78.85 } ] }) }; };
+  const w = new Widgets({ fetchImpl });
+  const got = await w.geocode("Apex, NC");
+  assert.equal(got.length, 1); assert.equal(got[0].admin, "North Carolina"); assert.equal(got[0].lat, 35.73);
+  assert.match(asked[0], /name=Apex&/); assert.match(asked[0], /countryCode=US/);
+});
+
+test("alerts: NWS warnings first, cancelled ones dropped, none asked for outside the US", async () => {
+  const feature = (event, extra = {}) => ({ properties: { status: "Actual", messageType: "Alert", event, headline: `${event} for Wake`, areaDesc: "Wake, NC", expires: "2026-11-20T23:00:00Z", ...extra } });
+  const geo = { features: [feature("Wind Advisory"), feature("Tornado Warning", { instruction: "TAKE COVER NOW!" }), feature("Flood Watch"), feature("Tornado Watch", { messageType: "Cancel" })] };
+  const list = parseAlerts(geo);
+  assert.deepEqual(list.map((a) => a.event), ["Tornado Warning", "Flood Watch", "Wind Advisory"]);
+  assert.equal(list[0].level, "tornado"); assert.equal(list[0].instruction, "TAKE COVER NOW!");
+  let calls = 0;
+  const w = new Widgets({ fetchImpl: async () => { calls++; return { ok: true, status: 200, json: async () => geo }; } });
+  const a = await w.alerts({ lat: 35.73, lon: -78.85 });
+  assert.equal(a.supported, true); assert.equal(a.urgent, true); assert.equal(a.items.length, 3);
+  await w.alerts({ lat: 35.73, lon: -78.85 });
+  assert.equal(calls, 1, "kept a while");
+  const far = await w.alerts({ lat: 51.5, lon: -0.12 });
+  assert.equal(far.supported, false); assert.equal(calls, 1, "London: NWS isn't asked");
 });

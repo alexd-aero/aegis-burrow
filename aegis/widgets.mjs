@@ -8,7 +8,7 @@
 import { readFileSync, statfsSync, readdirSync, existsSync } from "node:fs";
 import { cpus, hostname, loadavg, uptime as osUptime, totalmem, freemem, platform, release, arch } from "node:os";
 
-const SAMPLE_MS = 3000, KEEP = 100, IDLE_MS = 60000;
+const SAMPLE_MS = 3000, KEEP = 100;
 const REAL_FS = new Set(["ext4", "ext3", "ext2", "xfs", "btrfs", "f2fs", "zfs", "vfat", "exfat", "ntfs", "ntfs3", "fuseblk", "apfs", "hfsplus"]);
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
@@ -93,29 +93,45 @@ function netBytes() {
   return best;
 }
 
+// ------------------------------------------------------------------ disk activity
+// Bytes read and written so far, per disk and partition (/proc/diskstats counts 512-byte sectors).
+const BLOCK = /^(sd[a-z]+\d*|nvme\d+n\d+(p\d+)?|mmcblk\d+(p\d+)?|vd[a-z]+\d*|xvd[a-z]+\d*|hd[a-z]+\d*)$/;
+function diskBytes() {
+  const out = {};
+  for (const l of read("/proc/diskstats").split("\n")) {
+    const f = l.trim().split(/\s+/);
+    if (f.length < 10 || !BLOCK.test(f[2])) continue;
+    out[f[2]] = { r: Number(f[5]) * 512, w: Number(f[9]) * 512 };
+  }
+  return out;
+}
+
 export class Widgets {
   constructor({ log = () => {}, fleet = null, fetchImpl = globalThis.fetch } = {}) {
     this.log = log; this.fleet = fleet; this.fetch = fetchImpl;
     this.hist = [];                 // [{t, cpu, mem, rx, tx}] newest last
     this.last = null; this.timer = null; this.wanted = 0;
     this.weatherCache = new Map();  // "lat,lon,units" -> {at, data}
+    this.alertCache = new Map();    // "lat,lon" -> {at, ttl, body}
   }
-  // someone is looking: keep sampling for a minute more
+  // Sampling runs all the time (it reads a few numbers from /proc every 3 s), so the graphs
+  // are already full when someone opens Home
   touch() {
     this.wanted = Date.now();
-    if (!this.timer) { this.sample(); this.timer = setInterval(() => { if (Date.now() - this.wanted > IDLE_MS) this.stop(); else this.sample(); }, SAMPLE_MS); this.timer.unref?.(); }
+    if (!this.timer) { this.sample(); this.timer = setInterval(() => this.sample(), SAMPLE_MS); this.timer.unref?.(); }
   }
   stop() { clearInterval(this.timer); this.timer = null; }
   sample() {
-    const c = cpuTimes(), n = netBytes(), now = Date.now(), m = memInfo();
+    const c = cpuTimes(), n = netBytes(), now = Date.now(), m = memInfo(), io = diskBytes();
     const p = this.last;
-    const pt = { t: now, cpu: null, mem: m.total ? m.used / m.total : null, rx: null, tx: null };
+    const pt = { t: now, cpu: null, mem: m.total ? m.used / m.total : null, rx: null, tx: null, io: {} };
     if (p) {
       const dt = (now - p.t) / 1000, dTotal = c.total - p.c.total;
       if (dTotal > 0) pt.cpu = Math.max(0, Math.min(1, 1 - (c.idle - p.c.idle) / dTotal));
       if (n && p.n && n.name === p.n.name && dt > 0) { pt.rx = Math.max(0, (n.rx - p.n.rx) / dt); pt.tx = Math.max(0, (n.tx - p.n.tx) / dt); }
+      if (dt > 0) for (const [k, v] of Object.entries(io)) { const o = p.io?.[k]; if (o) pt.io[k] = { r: Math.max(0, (v.r - o.r) / dt), w: Math.max(0, (v.w - o.w) / dt) }; }
     }
-    this.last = { t: now, c, n };
+    this.last = { t: now, c, n, io };
     if (p) { this.hist.push(pt); if (this.hist.length > KEEP) this.hist.shift(); }
   }
   machine() {
@@ -139,7 +155,9 @@ export class Widgets {
   }
   snapshot() {
     this.touch();
-    return { at: Date.now(), machine: this.machine(), disks: disks(), network: this.network(), machines: this.machines() };
+    const h = this.hist, cur = h[h.length - 1] || {};
+    const list = disks().map((d) => ({ ...d, io: cur.io?.[d.device] || null, spark: { r: h.map((x) => x.io?.[d.device]?.r ?? null), w: h.map((x) => x.io?.[d.device]?.w ?? null) } }));
+    return { at: Date.now(), machine: this.machine(), disks: list, network: this.network(), machines: this.machines() };
   }
 
   // ---------------------------------------------------------------- weather
@@ -150,36 +168,115 @@ export class Widgets {
     const f = units === "f";
     const key = `${lat.toFixed(3)},${lon.toFixed(3)},${f ? "f" : "c"}`, hit = this.weatherCache.get(key);
     if (hit && Date.now() - hit.at < 10 * 60e3) return hit.data;
-    const q = new URLSearchParams({ latitude: lat.toFixed(4), longitude: lon.toFixed(4), timezone: "auto", forecast_days: "6",
-      current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,precipitation",
-      hourly: "temperature_2m,precipitation_probability,weather_code", daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
+    const q = new URLSearchParams({ latitude: lat.toFixed(4), longitude: lon.toFixed(4), timezone: "auto", forecast_days: "7",
+      current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,uv_index,pressure_msl,cloud_cover",
+      hourly: "temperature_2m,precipitation_probability,weather_code,is_day",
+      daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset,uv_index_max,wind_speed_10m_max",
       temperature_unit: f ? "fahrenheit" : "celsius", wind_speed_unit: f ? "mph" : "kmh", precipitation_unit: f ? "inch" : "mm" });
     const r = await this.fetch(`https://api.open-meteo.com/v1/forecast?${q}`, { signal: AbortSignal.timeout(10000), headers: { "User-Agent": "aegis-burrow" } });
     if (!r.ok) throw new Error(`The weather service said ${r.status}.`);
     const j = await r.json();
     const c = j.current || {}, d = j.daily || {}, hr = j.hourly || {};
-    const nowIdx = Math.max(0, (hr.time || []).findIndex((t) => t >= (c.time || "")));
+    const nowIdx = Math.max(0, (hr.time || []).findIndex((t) => t >= (c.time || "").slice(0, 13)));
     const data = {
       at: Date.now(), units: f ? "f" : "c", tz: j.timezone || "",
-      now: { temp: c.temperature_2m, feels: c.apparent_temperature, humidity: c.relative_humidity_2m, code: c.weather_code, day: !!c.is_day, wind: c.wind_speed_10m, precip: c.precipitation },
-      hours: (hr.time || []).slice(nowIdx, nowIdx + 12).map((t, i) => ({ t, temp: hr.temperature_2m[nowIdx + i], pop: hr.precipitation_probability?.[nowIdx + i] ?? null, code: hr.weather_code?.[nowIdx + i] })),
+      now: { temp: c.temperature_2m, feels: c.apparent_temperature, humidity: c.relative_humidity_2m, code: c.weather_code, day: !!c.is_day, wind: c.wind_speed_10m,
+             windDir: c.wind_direction_10m ?? null, gusts: c.wind_gusts_10m ?? null, precip: c.precipitation, uv: c.uv_index ?? null, pressure: c.pressure_msl ?? null, cloud: c.cloud_cover ?? null },
+      hours: (hr.time || []).slice(nowIdx, nowIdx + 24).map((t, i) => ({ t, temp: hr.temperature_2m[nowIdx + i], pop: hr.precipitation_probability?.[nowIdx + i] ?? null,
+                                                                     code: hr.weather_code?.[nowIdx + i], day: hr.is_day ? !!hr.is_day[nowIdx + i] : true })),
       days: (d.time || []).map((t, i) => ({ t, code: d.weather_code[i], hi: d.temperature_2m_max[i], lo: d.temperature_2m_min[i], pop: d.precipitation_probability_max?.[i] ?? null,
+                                              rain: d.precipitation_sum?.[i] ?? null, uv: d.uv_index_max?.[i] ?? null, wind: d.wind_speed_10m_max?.[i] ?? null,
                                               sunrise: d.sunrise?.[i] || null, sunset: d.sunset?.[i] || null })),
     };
     this.weatherCache.set(key, { at: Date.now(), data });
     if (this.weatherCache.size > 20) this.weatherCache.delete(this.weatherCache.keys().next().value);
     return data;
   }
-  // a place by name -> [{name, admin, country, lat, lon}]
+  // a place by name -> [{name, admin, country, lat, lon}]. "Apex, NC", "apex nc" and "Raleigh North
+  // Carolina" work too: a US state at the end narrows the search to it (gweather's way).
   async geocode(q) {
     q = String(q || "").trim().slice(0, 80);
     if (q.length < 2) return [];
-    const r = await this.fetch(`https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name: q, count: "8", language: "en", format: "json" })}`,
-                               { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "aegis-burrow" } });
-    if (!r.ok) throw new Error(`The place search said ${r.status}.`);
-    const j = await r.json();
-    return (j.results || []).map((x) => ({ name: x.name, admin: x.admin1 || "", country: x.country || "", cc: x.country_code || "", lat: x.latitude, lon: x.longitude }));
+    const { city, state } = parsePlace(q);
+    const ask = async (extra = {}) => {
+      const r = await this.fetch(`https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name: city, count: "10", language: "en", format: "json", ...extra })}`,
+                                 { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "aegis-burrow" } });
+      if (!r.ok) throw new Error(`The place search said ${r.status}.`);
+      return (await r.json()).results || [];
+    };
+    let list = state ? await ask({ countryCode: "US" }) : await ask();
+    if (state) { const inState = list.filter((x) => x.admin1 === state); list = inState.length ? inState : list.length ? list : await ask(); }
+    return list.slice(0, 8).map((x) => ({ name: x.name, admin: x.admin1 || "", country: x.country || "", cc: x.country_code || "", lat: x.latitude, lon: x.longitude }));
   }
+
+  // ---------------------------------------------------------------- weather alerts
+  // Warnings, watches and advisories from the US National Weather Service (api.weather.gov: free,
+  // keyless, official), for US places. Every 3.5 minutes, every minute while a warning is on.
+  async alerts({ lat, lon } = {}) {
+    lat = Number(lat); lon = Number(lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return { supported: false, items: [] };
+    // roughly the US, its territories and nearby waters; elsewhere there's no NWS to ask
+    const us = lat > 17 && lat < 72 && ((lon > -180 && lon < -64) || lon > 170) || (lat > 13 && lat < 21 && lon > 144 && lon < 146);
+    if (!us) return { supported: false, items: [] };
+    const key = `${lat.toFixed(4)},${lon.toFixed(4)}`, hit = this.alertCache.get(key);
+    if (hit && Date.now() - hit.at < hit.ttl) return hit.body;
+    try {
+      const r = await this.fetch(`https://api.weather.gov/alerts/active?point=${key}`, { signal: AbortSignal.timeout(12000),
+        headers: { "User-Agent": "aegis-burrow (homelab dashboard)", Accept: "application/geo+json" } });
+      if (r.status === 404 || r.status === 400) { const body = { supported: false, items: [] }; this.alertCache.set(key, { at: Date.now(), ttl: 6 * 3600e3, body }); return body; }
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const items = parseAlerts(await r.json());
+      const urgent = items.some((a) => a.level === "tornado" || a.level === "warning");
+      const body = { supported: true, items, urgent, at: Date.now() };
+      this.alertCache.set(key, { at: Date.now(), ttl: urgent ? 55e3 : 205e3, body });
+      if (this.alertCache.size > 20) this.alertCache.delete(this.alertCache.keys().next().value);
+      return body;
+    } catch (e) {
+      // a warning mustn't vanish because one check failed: keep what we last knew
+      if (hit) return { ...hit.body, stale: true };
+      return { supported: true, items: [], error: e.message };
+    }
+  }
+}
+
+// ------------------------------------------------------------------ places and alerts (from gweather)
+const STATES = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
+  DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas",
+  KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi",
+  MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York",
+  NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina",
+  SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia",
+  WI: "Wisconsin", WY: "Wyoming", PR: "Puerto Rico" };
+const STATE_NAMES = new Map(Object.values(STATES).map((n) => [n.toLowerCase(), n]));
+function resolveState(x) {
+  const t = String(x || "").replace(/\./g, "").replace(/\b(usa|us|united states)\b/gi, "").trim().toLowerCase();
+  if (!t) return null;
+  return t.length === 2 ? STATES[t.toUpperCase()] || null : STATE_NAMES.get(t) || null;
+}
+// "Apex, NC" / "apex nc" / "raleigh north carolina" -> { city, state }
+export function parsePlace(q) {
+  const clean = String(q).replace(/\s+/g, " ").trim(), parts = clean.split(",").map((x) => x.trim()).filter(Boolean);
+  if (parts.length >= 2) { const st = resolveState(parts[1]); if (st) return { city: parts[0], state: st }; return { city: parts[0], state: null }; }
+  const tokens = clean.replace(/\b(usa|united states)$/i, "").trim().split(" ");
+  for (const n of [2, 1]) if (tokens.length > n) { const st = resolveState(tokens.slice(-n).join(" ")); if (st) return { city: tokens.slice(0, -n).join(" "), state: st }; }
+  return { city: clean, state: null };
+}
+const EVENT_RANK = { "Tornado Warning": 100, "Extreme Wind Warning": 96, "Flash Flood Warning": 90, "Severe Thunderstorm Warning": 88, "Hurricane Warning": 86,
+  "Storm Surge Warning": 85, "Tornado Watch": 80, "Severe Thunderstorm Watch": 70, "Hurricane Watch": 68, "Flash Flood Watch": 60, "Flood Warning": 58, "Winter Storm Warning": 56 };
+const LEVEL_RANK = { tornado: 5, warning: 4, watch: 3, advisory: 2, statement: 1 };
+export function alertLevel(p) {
+  const ev = p.event || "";
+  if (/^Tornado (Warning|Emergency)/i.test(ev)) return "tornado";
+  if (/Warning$/i.test(ev) || p.severity === "Extreme") return "warning";
+  if (/Watch$/i.test(ev)) return "watch";
+  if (/Advisory$/i.test(ev)) return "advisory";
+  return "statement";
+}
+export function parseAlerts(geo) {
+  return (geo?.features || []).map((f) => f.properties || {}).filter((p) => p.status === "Actual" && p.messageType !== "Cancel").map((p) => ({
+    id: p.id || "", event: p.event || "Weather alert", level: alertLevel(p), headline: p.headline || "", area: p.areaDesc || "",
+    instruction: String(p.instruction || "").replace(/\s+/g, " ").trim().slice(0, 400), expires: p.ends || p.expires || null, sender: p.senderName || "",
+  })).sort((a, b) => (LEVEL_RANK[b.level] - LEVEL_RANK[a.level]) || ((EVENT_RANK[b.event] || 0) - (EVENT_RANK[a.event] || 0)) || String(a.expires || "").localeCompare(String(b.expires || ""))).slice(0, 6);
 }
 
 // What a weather code means (WMO), for the words under the temperature.

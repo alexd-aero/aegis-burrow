@@ -119,16 +119,30 @@ function paintUpds() {
 // before "cols" there was only "columns" (2 by default, so a stored 2 means "never picked"): 3 stays 3
 const colsOf = (home) => home.cols ?? (home.columns === 3 ? 3 : "auto");
 
-// Auto columns: as many tiles in a row as fit (250px each at least), then balanced so
-// the last row isn't one lonely tile (5 tiles that fit 4 wide go 3 + 2)
+// Auto columns: as many tiles in a row as fit the whole width (250px each at least), then
+// balanced so the last row isn't one lonely tile (5 tiles that fit 4 wide go 3 + 2)
 function fitTiles() {
   const inner = document.querySelector(".home-in"), n = opts.querySelectorAll(".opt").length;
-  if (!opts.classList.contains("auto") || !n) { inner.style.maxWidth = ""; opts.style.removeProperty("--cols"); return; }
-  const GAP = 14, [MIN, MAX] = V.tileSize(), room = Math.min(innerWidth - (innerWidth > 900 ? 80 : 32), 1560);
+  inner.style.maxWidth = "";
+  if (!opts.classList.contains("auto") || !n) { opts.style.removeProperty("--cols"); return; }
+  const GAP = 14, [MIN] = V.tileSize(), room = inner.clientWidth || innerWidth - 32;
   let cols = Math.max(1, Math.min(n, Math.floor((room + GAP) / (MIN + GAP))));
   cols = Math.ceil(n / Math.ceil(n / cols));
   opts.style.setProperty("--cols", cols);
-  inner.style.maxWidth = Math.max(700, Math.min(room, cols * MAX + (cols - 1) * GAP)) + "px";
+}
+// Past the widgets: the way to every app, with the first few tiles' icons on it
+function appsCta(box) {
+  let a = $("#appsCta");
+  if (!a) {
+    a = document.createElement("a");
+    a.id = "appsCta"; a.className = "apps-cta"; a.href = "/__gate/apps";
+    a.innerHTML = `<span class="apps-cta-icons" aria-hidden="true"></span><span class="apps-cta-txt"><b>All your apps</b><em>Open them, add new ones from the App Store, find anything</em></span>
+      <span class="apps-cta-go">Open Apps <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>`;
+    box.after(a);
+  }
+  const icons = [...opts.querySelectorAll(".opt .ico")].slice(0, 6).map((i) => i.cloneNode(true));
+  a.querySelector(".apps-cta-icons").replaceChildren(...icons);
+  a.hidden = box.hidden;
 }
 P.on(window, "resize", fitTiles);
 
@@ -161,7 +175,9 @@ async function render() {
   opts.classList.toggle("three", cols === 3);
   opts.classList.toggle("auto", cols === "auto");
   document.querySelector(".home-in").classList.toggle("wide3", cols === 3);
+  document.body.classList.add("full");
   fitTiles();
+  appsCta(wbox);
   // addons still starting (right after a restart): look again until they're up
   clearTimeout(S.again);
   if ((me.apps || []).some((a) => a.state === "starting" || a.state === "failed") && !S.draft) S.again = setTimeout(render, (me.apps || []).some((a) => a.state === "starting") ? 4000 : 30000);
