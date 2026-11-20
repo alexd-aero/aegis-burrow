@@ -8,7 +8,7 @@ import { loadExt, applyExt } from "./core/ext.js";
 
 let app = $("#app");                  // a theme's router puts a new one in when Apps comes back (P.mount)
 const P = page("apps");
-const S = { store: null, me: null, usage: {}, err: null, q: "", cat: "", modal: null, plan: null, planT: null, job: null, jobT: null, timer: null };
+const S = { store: null, me: null, tunnels: null, usage: {}, err: null, q: "", cat: "", modal: null, plan: null, planT: null, job: null, jobT: null, timer: null };
 const hooks = { mount: [], leave: [] };
 
 const ICON = {
@@ -16,6 +16,8 @@ const ICON = {
   ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8L5 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>',
   dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
 };
 const STATE = { running: ["ok", "running"], starting: ["warn", "starting"], stopped: ["idle", "stopped"], exited: ["err", "stopped"], partial: ["warn", "partly running"],
@@ -29,6 +31,7 @@ const appIcon = (a, cls = "") => `<span class="ap-ico ${cls}" style="--c:${h(a.i
 async function load() {
   if (!P.alive()) return;
   try { S.store = await api("/__gate/api/appstore"); S.err = null; setLive(true, S.store.docker?.ok ? "live" : "no docker"); } catch (e) { S.err = e.message; setLive(false, "offline"); }
+  api("/__gate/api/tunnels").then((r) => { S.tunnels = r.tunnels || []; render(); }).catch(() => { S.tunnels = S.tunnels || []; });
   if (S.store?.installed?.length) api("/__gate/api/appstore/usage").then((u) => { S.usage = u.usage || {}; render(); }).catch(() => {});
   render();
   P.ready();
@@ -54,7 +57,8 @@ function installedCard(x) {
 function otherApps() {
   const me = S.me || {}, out = [];
   if (me.termix) out.push({ name: "Termix", href: "/__gate/open/termix", img: "/__gate/logos/termix.svg", text: "SSH terminals, files and hosts" });
-  for (const a of me.apps || []) out.push({ name: a.name, href: a.href, img: a.logo, text: a.text });
+  const away = (u) => /^https?:\/\//.test(String(u || "")) && !String(u).startsWith(location.origin);
+  for (const a of me.apps || []) out.push({ name: a.name, href: a.href, img: a.logo, text: a.text, ext: away(a.href) });
   for (const i of me.integrations || []) {
     const mount = me.mounts?.[i.kind] || me.mounts?.[i.id];
     out.push({ name: i.name, href: mount ? String(mount).replace(/\/?$/, "/") : i.dashboard || `/__gate/tunnels#/i/${encodeURIComponent(i.id)}`, img: i.logo, text: i.full ? "Desktops in your browser" : "Its dashboard", ext: !mount && i.dashboard && !String(i.dashboard).startsWith("/") });
@@ -69,31 +73,60 @@ function storeCard(a) {
     <span class="ap-tags"><em>${h(a.category)}</em>${inst ? '<em class="ok">installed</em>' : ""}${a.supported === false ? `<em class="warn" title="Its images aren't built for ${h(S.store.arch)}">no ${h(S.store.arch)} build</em>` : ""}</span>
   </button>`;
 }
+// what you've published on your tunnels counts as apps too (the ones the App Store put there show above)
+function tunnelApps() {
+  const own = new Set((S.store?.installed || []).map((x) => String(x.address || "").replace(/\/$/, "")).filter(Boolean));
+  return (S.tunnels || []).filter((t) => t.enabled && t.url && !own.has(String(t.url).replace(/\/$/, "")))
+    .map((t) => ({ name: t.name || t.title || (t.host ? t.host.split(".")[0] : `port ${t.port}`), href: t.url, img: t.favicon || "", text: (t.host || "").replace(/\.tunnel\..*$/, ".tunnel…"),
+                   host: t.host || "", ext: true, state: t.health?.up === false ? ["err", "down"] : t.health?.up ? ["ok", "up"] : ["idle", "checking"] }))
+    .sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: "base" }));
+}
+const tile = (o) => `<a class="ap-tile" href="${h(o.href)}"${o.ext ? ' target="_blank" rel="noopener"' : ""} title="${h(o.host || o.text || o.name)}">
+    <span class="ap-tile-ico">${o.img ? `<img src="${h(o.img)}" alt="" width="40" height="40" data-fallback="${h((o.name || "?")[0].toUpperCase())}">` : `<b>${h((o.name || "?")[0].toUpperCase())}</b>`}</span>
+    <span class="ap-tile-t"><b>${h(o.name)}</b><span>${h(o.text || "")}</span></span>
+    ${o.state ? `<i class="dot ${o.state[0]}" title="${h(o.state[1])}"></i>` : ""}${o.ext ? `<span class="ap-tile-go">${ICON.ext}</span>` : ""}
+  </a>`;
+const isStore = () => /^#\/store\b/.test(location.hash);
+function search() {
+  return `<label class="ap-search">${ICON.search}<input class="input" id="apQ" type="search" placeholder="${isStore() ? "Find an app to add…" : "Find one of your apps…"}" value="${h(S.q)}" autocomplete="off" spellcheck="false" aria-label="Find an app"></label>`;
+}
+// Your apps: everything you can open here. The App Store is a page of its own (#/store).
+function mine() {
+  const st = S.store, q = S.q.trim().toLowerCase(), has = (t) => !q || t.toLowerCase().includes(q);
+  const others = otherApps().filter((o) => has(`${o.name} ${o.text}`));
+  const inst = (st?.installed || []).filter((x) => has(`${((st.apps || []).find((y) => y.id === x.id) || x).name} ${x.id}`));
+  const tuns = tunnelApps().filter((o) => has(`${o.name} ${o.host}`));
+  const count = (st?.apps || []).length;
+  const none = !others.length && !inst.length && !tuns.length;
+  return `<div class="head"><div><h1>Apps</h1><p>Everything you can open here, in one place.</p></div><div class="spacer"></div>${search()}
+      <a class="btn primary ap-storebtn" href="#/store">${ICON.bag}<span>App Store</span>${count ? `<em>${count}</em>` : ""}</a></div>
+    ${others.length ? `<section class="ap-sec"><h2>Your apps <span class="faint">${others.length}</span></h2><div class="ap-tiles">${others.map(tile).join("")}</div></section>` : ""}
+    ${inst.length ? `<section class="ap-sec"><h2>From the App Store <span class="faint">${inst.length}</span></h2><div class="ap-insts">${inst.map(installedCard).join("")}</div></section>` : ""}
+    ${tuns.length ? `<section class="ap-sec"><h2>On your tunnels <span class="faint">${tuns.length}</span></h2><div class="ap-tiles">${tuns.map(tile).join("")}</div></section>` : ""}
+    ${none ? `<div class="card panel ap-none">${q ? `<p class="muted">None of your apps is called that.</p><a class="btn sm" href="#/store">Look in the App Store</a>`
+      : S.tunnels === null || !S.me ? '<span class="spin"></span> <span class="muted">Loading…</span>' : `<p>Nothing here yet.</p><p class="muted">Jellyfin, Immich, Home Assistant and ${Math.max(0, count - 3)} more are a click away.</p><a class="btn primary" href="#/store">${ICON.bag} Open the App Store</a>`}</div>` : ""}`;
+}
+function store() {
+  const st = S.store;
+  const head = (sub) => `<div class="head"><div><a class="ap-back" href="#/">${ICON.back} Your apps</a><h1>App Store</h1><p>${sub}</p></div><div class="spacer"></div>${search()}</div>`;
+  if (!st) return head("Homelab apps, installed in a click.") + `<div class="card panel">${S.err ? `<span class="err-msg">${h(S.err)}</span>` : '<span class="spin"></span> <span class="muted">Loading…</span>'}</div>`;
+  const q = S.q.trim().toLowerCase(), hit = (a) => !q || `${a.name} ${a.tagline} ${a.category} ${a.description}`.toLowerCase().includes(q);
+  const list = st.apps.filter((a) => (!S.cat || a.category === S.cat) && hit(a));
+  return head(`${st.apps.length} homelab apps, each installed in a click with its own address behind your login.`) + `
+    ${st.docker?.ok ? "" : `<div class="card panel ap-docker"><b>Docker isn't ready, so the App Store can't install yet.</b><p class="muted">${h(st.docker?.why || "")}</p>${st.docker?.fix ? `<pre class="mono">${h(st.docker.fix)}</pre>` : ""}</div>`}
+    <section class="ap-sec">
+      <div class="ap-cats"><button class="${!S.cat ? "on" : ""}" data-act="cat" data-v="">All <span class="faint">${st.apps.length}</span></button>${st.categories.map((c) => `<button class="${S.cat === c ? "on" : ""}" data-act="cat" data-v="${h(c)}">${h(c)}</button>`).join("")}</div>
+      ${list.length ? `<div class="ap-grid">${list.map(storeCard).join("")}</div>` : `<p class="muted">Nothing by that name${S.cat ? ` in ${h(S.cat)}` : ""}.</p>`}
+    </section>`;
+}
 function render0() {
   if (!P.alive()) return;
   if (S.modal) return;                                  // never under an open form
-  const st = S.store;
-  if (!st) { app.innerHTML = `<div class="head"><div><h1>Apps</h1></div></div><div class="card panel">${S.err ? `<span class="err-msg">${h(S.err)}</span>` : '<span class="spin"></span> <span class="muted">Loading…</span>'}</div>`; return; }
-  const q = S.q.trim().toLowerCase(), hit = (a) => !q || `${a.name} ${a.tagline} ${a.category} ${a.description}`.toLowerCase().includes(q);
-  const list = st.apps.filter((a) => (!S.cat || a.category === S.cat) && hit(a));
-  const others = otherApps().filter((o) => !q || `${o.name} ${o.text}`.toLowerCase().includes(q));
-  const inst = (st.installed || []).filter((x) => !q || hit((st.apps.find((y) => y.id === x.id)) || x));
   const typing = document.activeElement?.id === "apQ" ? { a: document.activeElement.selectionStart } : null;
-  app.innerHTML = `
-    <div class="head"><div><h1>Apps</h1><p>What runs on this machine, and ${st.apps.length} more a click away: each gets its own address, behind your login.</p></div>
-      <div class="spacer"></div><label class="ap-search">${ICON.search}<input class="input" id="apQ" type="search" placeholder="Find an app…" value="${h(S.q)}" autocomplete="off" spellcheck="false" aria-label="Find an app"></label></div>
-    ${st.docker?.ok ? "" : `<div class="card panel ap-docker"><b>Docker isn't ready, so the App Store can't install yet.</b><p class="muted">${h(st.docker?.why || "")}</p>${st.docker?.fix ? `<pre class="mono">${h(st.docker.fix)}</pre>` : ""}</div>`}
-    ${inst.length || others.length ? `<section class="ap-sec"><h2>On this machine</h2>
-      ${inst.length ? `<div class="ap-insts">${inst.map(installedCard).join("")}</div>` : ""}
-      ${others.length ? `<div class="ap-others">${others.map((o) => `<a class="ap-other" href="${h(o.href)}"${o.ext ? ' target="_blank" rel="noopener"' : ""}>${o.img ? `<img src="${h(o.img)}" alt="" width="34" height="34">` : `<span class="ap-ico"><b>${h(o.name[0])}</b></span>`}<span><b>${h(o.name)}</b><span>${h(o.text || "")}</span></span></a>`).join("")}</div>` : ""}
-    </section>` : ""}
-    <section class="ap-sec"><h2>App Store <span class="faint">${list.length} of ${st.apps.length}</span></h2>
-      <div class="ap-cats"><button class="${!S.cat ? "on" : ""}" data-act="cat" data-v="">All</button>${st.categories.map((c) => `<button class="${S.cat === c ? "on" : ""}" data-act="cat" data-v="${h(c)}">${h(c)}</button>`).join("")}</div>
-      ${list.length ? `<div class="ap-grid">${list.map(storeCard).join("")}</div>` : `<p class="muted">Nothing by that name${S.cat ? ` in ${h(S.cat)}` : ""}.</p>`}
-    </section>`;
+  app.innerHTML = isStore() ? store() : mine();
   if (typing) { const i = $("#apQ"); i.focus(); try { i.setSelectionRange(typing.a, typing.a); } catch { /* */ } }
 }
-const V = { render: render0, storeCard, installedCard };
+const V = { render: render0, storeCard, installedCard, tile, mine, store };
 const render = () => V.render();
 
 // ------------------------------------------------------------------ one app: its page, then the install
@@ -247,6 +280,9 @@ P.on(document, "click", async (e) => {
   } catch (ex) { toast(ex.message); }
 });
 P.on(document, "input", (e) => { if (e.target.id === "apQ") { S.q = e.target.value; render(); } });
+P.on(window, "hashchange", () => { S.q = ""; S.cat = ""; render(); scrollTo({ top: 0 }); });
+// an icon that fails to load shows its letter instead
+addEventListener("error", (e) => { const i = e.target; if (i?.tagName === "IMG" && i.dataset.fallback && i.closest(".ap-tile-ico")) { const b = document.createElement("b"); b.textContent = i.dataset.fallback; i.replaceWith(b); } }, true);
 P.on(document, "keydown", (e) => {
   if (e.key === "Escape" && S.modal && !S.job) closeModal();
   if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) { e.preventDefault(); $("#apQ")?.focus(); }

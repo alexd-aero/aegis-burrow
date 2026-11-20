@@ -1762,6 +1762,25 @@ textarea.input { height: auto; min-height: 92px; padding-top: 9px; padding-botto
 .wg .chip.ok { color: #7ee2b2; } .wg .chip.warn { color: #f2c14e; border-color: rgba(242,193,78,.35); } .wg .chip.bad { color: #ff7a72; border-color: rgba(255,90,82,.4); }
 .wg-machine { --c: #8b8bff; } .wg-storage { --c: #3ddc97; } .wg-network { --c: #5ad1e6; } .wg-machines { --c: #f2c14e; } .wg-weather { --c: #ffb547; } .wg-uptime { --c: #3ddc97; }
 [data-fit] { position: relative; min-height: 0; overflow: hidden; }
+
+/* the opening: one card in the middle, then the cards slide out of it (widgets.js opening()) */
+.widgets { position: relative; }
+.widgets.opening > .wg { opacity: 0; }
+.widgets > .wg-deck { position: absolute; z-index: 3; margin: 0; display: grid; align-content: center; justify-items: center; gap: 14px; text-align: center; padding: 22px;
+  animation: deckIn .55s cubic-bezier(.16, 1, .3, 1) both; }
+@keyframes deckIn { from { opacity: 0; transform: translateY(10px) scale(.94); } }
+.wg-deck-logo { position: relative; width: 66px; height: 66px; display: grid; place-items: center; }
+.wg-deck-logo img { width: 44px; height: 44px; border-radius: 12px; }
+.wg-deck-logo i { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(255,255,255,.08); border-top-color: #9fb6ff; animation: deckSpin .9s linear infinite; }
+@keyframes deckSpin { to { transform: rotate(360deg); } }
+.wg-deck b { font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
+.wg-deck-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px 14px; max-width: 340px; }
+.wg-deck-steps span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--faint); transition: color .35s; }
+.wg-deck-steps i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,.18); transition: background .35s, box-shadow .35s; }
+.wg-deck-steps .ok { color: var(--text); } .wg-deck-steps .ok i { background: #3ddc97; box-shadow: 0 0 8px rgba(61,220,151,.7); }
+/* in the air the glass blur is off (it would be redrawn on every frame); it fades back in once they land */
+.widgets.flying > .wg, .widgets.flying > .wg-deck { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; will-change: transform, opacity; transition: none !important; }
+.widgets > .wg { transition: backdrop-filter .6s ease, -webkit-backdrop-filter .6s ease; }
 [data-fit] > [hidden] { display: none !important; }
 
 /* this machine, and the ring storage shares */
@@ -2131,3 +2150,24 @@ body[data-aegis-page] .top-in, body[data-aegis-page] .wrap, body[data-aegis-page
 body[data-aegis-page] .top-in, body[data-aegis-page] .wrap { padding-left: clamp(14px, 2.6vw, 44px); padding-right: clamp(14px, 2.6vw, 44px); }
 body[data-aegis-page] .nt-banner { padding-left: clamp(14px, 2.6vw, 44px); padding-right: clamp(14px, 2.6vw, 44px); }
 body[data-aegis-page="apps"] .ap-grid { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+
+/* Apps: your apps first, the App Store behind its own button (#/store) */
+.ap-storebtn { gap: 8px; height: 40px; padding: 0 16px; border-radius: 12px; font-weight: 600; text-decoration: none; }
+.ap-storebtn svg { width: 17px; height: 17px; }
+.ap-storebtn em { font-style: normal; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: rgba(0,0,0,.14); }
+.ap-back { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); text-decoration: none; margin-bottom: 6px; }
+.ap-back:hover { color: var(--text); } .ap-back svg { width: 15px; height: 15px; }
+.ap-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.ap-tile { position: relative; display: flex; align-items: center; gap: 13px; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--line); text-decoration: none; color: var(--text);
+  background: rgba(255,255,255,.025); transition: transform .18s, border-color .18s, background .18s, box-shadow .18s; min-width: 0; }
+.ap-tile:hover { transform: translateY(-2px); border-color: var(--line-hi); background: rgba(255,255,255,.05); box-shadow: 0 16px 34px -20px rgba(0,0,0,.9); }
+.ap-tile-ico { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 13px; overflow: hidden; background: rgba(255,255,255,.06); border: 1px solid var(--line); }
+.ap-tile-ico img { width: 30px; height: 30px; object-fit: contain; border-radius: 7px; }
+.ap-tile-ico b { font-size: 18px; font-weight: 700; color: #dfe7ff; }
+.ap-tile-t { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.ap-tile-t b { font-size: 14.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-tile-t span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-tile .dot { flex: none; }
+.ap-tile-go { flex: none; color: var(--faint); opacity: 0; transition: opacity .18s; } .ap-tile:hover .ap-tile-go { opacity: 1; }
+.ap-tile-go svg { width: 15px; height: 15px; }
+.ap-none { display: grid; justify-items: start; gap: 6px; padding: 22px; } .ap-none p { margin: 0; }

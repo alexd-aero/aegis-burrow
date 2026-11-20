@@ -232,6 +232,7 @@ function layout() {
     }
   }
   fitLists();
+  if (W.deck?.isConnected && box.classList.contains("opening")) deckPlace(W.deck);
 }
 // lists show as many rows as fit their card, never half a row
 function fitLists() {
@@ -278,6 +279,7 @@ export const shown = () => {
 // strip stays where it was; focus in the place search survives)
 export function paint() {
   const box = W.box; if (!box) return;
+  if (W.flying) { W.dirty = true; return; }               // cards in the air: draw when they land
   const ids = shown();
   if (box.dataset.ids !== ids.join(",")) {
     box.dataset.ids = ids.join(","); box.dataset.plan = "";
@@ -293,6 +295,77 @@ export function paint() {
     if (x) { const s2 = el.querySelector(".wx-hours"); if (s2) s2.scrollLeft = x; }
   }
   layout();
+}
+
+// ------------------------------------------------------------------ the opening
+// Home opens on one card in the middle that ticks off each widget as its numbers arrive; once
+// everything's read, the cards slide out of it into their places, nearest first. Only transform
+// and opacity move (the GPU's work), the glass blur waits until they've landed, and the card
+// shows at least a moment so the slide never looks like a flicker.
+const OPEN = { ms: 900, stagger: 75, min: 650, max: 3000, ease: "cubic-bezier(.16, 1, .3, 1)" };
+const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function deckPlace(deck) {
+  const box = W.box, bw = box.clientWidth, p = box.dataset.plan ? JSON.parse(box.dataset.plan) : null;
+  const stack = box.classList.contains("stack");
+  const colW = p && !stack ? (bw - GAP * (p[0] - 1)) / p[0] : bw;
+  const w = Math.min(420, Math.max(260, colW)), hgt = Math.min(300, Math.max(220, p && !stack ? p[2] : 240));
+  const room = stack ? Math.min(box.offsetHeight, innerHeight - (box.getBoundingClientRect().top + scrollY)) : box.offsetHeight;
+  deck.style.width = `${Math.min(w, bw)}px`; deck.style.height = `${hgt}px`;
+  deck.style.left = `${(bw - Math.min(w, bw)) / 2}px`; deck.style.top = `${Math.max(0, (room - hgt) / 2)}px`;
+}
+function deckTick(deck) {
+  const done = { weather: !W.prefs?.weather || !!W.weather || !!W.wErr, uptime: !!W.uptime };
+  for (const el of deck.querySelectorAll("[data-step]")) {
+    const id = el.dataset.step;
+    if (id in done ? done[id] : !!W.snap) el.classList.add("ok");
+  }
+}
+async function opening() {
+  const box = W.box, ids = shown();
+  if (!ids.length) { paint(); return; }
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, warm = !!W.snap;   // back on Home: the numbers are already here
+  box.classList.add("opening");
+  const deck = document.createElement("div");
+  deck.className = "card lit wg-deck";
+  deck.setAttribute("role", "status");
+  deck.innerHTML = `<div class="wg-deck-logo"><img src="/__gate/logos/aegis-burrow.svg" alt="" width="44" height="44"><i></i></div>
+    <b>Getting everything ready</b>
+    <div class="wg-deck-steps">${ids.map((id) => `<span data-step="${id}"><i></i>${h((WIDGETS.find((x) => x[0] === id) || [, id])[1])}</span>`).join("")}</div>`;
+  paint();
+  box.append(deck); W.deck = deck; deckPlace(deck);
+  const t0 = performance.now();
+  W.upAt = Date.now();                                   // the uptime list is asked for here, not by refresh
+  const jobs = [refresh().then(() => deckTick(deck)), loadWeather().then(() => deckTick(deck))];
+  if (ids.includes("uptime")) jobs.push(api("/__gate/api/uptime").then((u) => { W.uptime = u; deckTick(deck); }).catch(() => {}));
+  await Promise.race([Promise.allSettled(jobs), wait(OPEN.max)]);
+  deckTick(deck);
+  await wait(Math.max(0, (warm ? 250 : OPEN.min) - (performance.now() - t0)));
+  if (!box.isConnected) return;
+  paint();
+  await frame(); await frame();
+  if (calm) { box.classList.remove("opening"); deck.remove(); W.deck = null; return; }
+  // where each card lands, and the deck they come out of
+  const d = deck.getBoundingClientRect(), cx = d.left + d.width / 2, cy = d.top + d.height / 2;
+  const cards = [...box.querySelectorAll("[data-w]")].map((el) => ({ el, r: el.getBoundingClientRect() }))
+    .map((c) => ({ ...c, dx: cx - (c.r.left + c.r.width / 2), dy: cy - (c.r.top + c.r.height / 2) }))
+    .sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy));
+  W.flying = true;
+  box.classList.add("flying"); box.classList.remove("opening");
+  const runs = cards.map((c, i) => {
+    const s0 = Math.min(1, Math.min(d.width / c.r.width, d.height / c.r.height) * 0.92);
+    return c.el.animate([
+      { transform: `translate(${c.dx.toFixed(1)}px, ${c.dy.toFixed(1)}px) scale(${s0.toFixed(3)})`, opacity: 0 },
+      { opacity: 1, offset: 0.3 },
+      { transform: "translate(0, 0) scale(1)", opacity: 1 },
+    ], { duration: OPEN.ms, delay: 140 + i * OPEN.stagger, easing: OPEN.ease, fill: "backwards" }).finished;
+  });
+  deck.animate([{ transform: "scale(1)", opacity: 1 }, { transform: "scale(.9)", opacity: 0 }], { duration: 420, delay: 80, easing: "cubic-bezier(.4, 0, .2, 1)", fill: "forwards" })
+    .finished.then(() => deck.remove(), () => deck.remove()).then(() => { W.deck = null; });
+  await Promise.allSettled(runs);
+  box.classList.remove("flying");                      // the glass blur fades back in (CSS)
+  W.flying = false;
+  if (W.dirty) { W.dirty = false; paint(); }
 }
 
 // ------------------------------------------------------------------ keeping it fresh
@@ -347,7 +420,7 @@ export function start({ box, me, alive }) {
     new ResizeObserver(() => { if (W.box?.isConnected) layout(); }).observe(document.documentElement);
     document.fonts?.ready.then(() => W.box?.isConnected && layout());
   }
-  paint(); refresh(); loadWeather();
+  if (W.opened !== box) { W.opened = box; opening(); } else { paint(); refresh(); loadWeather(); }
   clearInterval(W.timer); W.timer = setInterval(refresh, 3000);
   clearInterval(W.wTimer); W.wTimer = setInterval(() => loadWeather(), 10 * 60e3);
 }

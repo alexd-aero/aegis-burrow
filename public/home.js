@@ -152,7 +152,8 @@ async function render() {
   try { me = S.me = await api("/__gate/api/me"); } catch (e) { opts.innerHTML = `<p class="muted">${h(e.message)}</p>`; return; }
   const home = me.home || {};
   V.greet(home.greeting || "Unlocked");
-  // the widgets: started once per visit to Home, told about new settings after that
+  // the widgets: started once per visit to Home (on the full-width page they measure), told about new settings after that
+  document.body.classList.add("full");
   const wbox = widgetBox();
   if (S.wgBox !== wbox) { S.wgBox = wbox; WG.start({ box: wbox, me, alive: P.alive }); } else if (!S.draft) WG.setPrefs(home.widgets || null, me);
   $("#tagline").textContent = home.tagline || "Where to?";
@@ -175,7 +176,6 @@ async function render() {
   opts.classList.toggle("three", cols === 3);
   opts.classList.toggle("auto", cols === "auto");
   document.querySelector(".home-in").classList.toggle("wide3", cols === 3);
-  document.body.classList.add("full");
   fitTiles();
   appsCta(wbox);
   // addons still starting (right after a restart): look again until they're up
