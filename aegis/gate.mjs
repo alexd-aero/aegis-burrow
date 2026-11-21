@@ -435,6 +435,8 @@ function extContext(rec) {
       remove: (port) => { own(port); return tunnels.remove(port); },
       ports: () => portsView(),
       // where a tunnel can live: [{zone, main?}], the main domain first; create/update take {domain: zone}
+      // create/update also take {claim: "x-"}: the tunnel then answers every one-label wildcard name
+      // that starts with it and no tunnel has (an origin per site for addons that serve many)
       domains: () => tunnels.domainChoices(),
     },
     // your other machines (Machines), and a port of one answering here: forward(machine, port)

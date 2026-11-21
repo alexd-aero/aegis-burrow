@@ -135,6 +135,12 @@ const SITE_HOST = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\.(github|gitlab)\.io$/;
 const SITE_PATH = /^\/(?:[A-Za-z0-9._~%-]+\/)*$/;
 export const SCRYPT = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 export const accessOf = (v) => (v === "public" || v === "password" ? v : "login");
+// A name family an addon's tunnel may answer for (t.claim): every one-label name
+// that starts with the prefix and no tunnel has, like x-<label>.<wildcard> for
+// an addon that gives each site it serves an origin of its own. Wildcard names
+// only; a real tunnel's name wins.
+const CLAIM_RE = /^[a-z][a-z0-9]{0,7}-$/;
+const CLAIMED_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 // A tunnel an addon made carries its id (t.app) and a few words about itself
 // (t.meta: {repo, branch, mode…}), so the dashboard can show it on that addon's card.
 const APP_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -388,9 +394,27 @@ export class TunnelManager {
       if (!t && /^\d{1,5}$/.test(left)) { const x = this.tunnels.get(Number(left)); if (x && !x.sub) t = x; }
       // Noxia's own name for one of its tunnels: answers whatever is picked (see the top)
       if (!t && left.startsWith("nx-") && d.root) for (const x of this.tunnels.values()) if (x.app === "noxia" && x.sub === left.slice(3)) return x.port;
+      if (!t) t = this.claimFor(left);
       return t && this.onExtra(t, d) ? t.port : null;
     }
     return null;
+  }
+  // the addon tunnel whose name family `left` belongs to (see CLAIM_RE)
+  claimFor(left) {
+    if (!left || !CLAIMED_RE.test(left)) return null;
+    for (const x of this.tunnels.values()) if (x.claim && x.app && left.length > x.claim.length && left.startsWith(x.claim)) return x;
+    return null;
+  }
+  checkClaim(key, claim) {
+    if (claim == null || claim === "") return null;
+    claim = String(claim).toLowerCase();
+    if (!CLAIM_RE.test(claim)) throw new Error("A name family is a short prefix ending in a dash, like x-.");
+    for (const t of this.tunnels.values()) {
+      if (t.port === key) continue;
+      if (t.claim === claim) throw new Error(`tunnel-${t.port} already answers for ${claim}* names.`);
+      if (t.sub && t.sub.startsWith(claim)) throw new Error(`tunnel-${t.port} is named ${t.sub}, inside ${claim}*. Rename it first.`);
+    }
+    return claim;
   }
   get selfCerts() { return this.wildcard && this.naming.certs === "self"; }
   // The edge serves *.<wbase> while this machine holds the certificate.
@@ -467,7 +491,8 @@ export class TunnelManager {
       const left = name.slice(0, -suffix.length);
       if (left.includes(".")) return null;
       for (const t of this.tunnels.values()) if (t.sub && left === t.sub) return t.port;
-      return /^\d{1,5}$/.test(left) && this.tunnels.has(Number(left)) && !this.tunnels.get(Number(left)).sub ? Number(left) : null;
+      if (/^\d{1,5}$/.test(left) && this.tunnels.has(Number(left)) && !this.tunnels.get(Number(left)).sub) return Number(left);
+      return this.claimFor(left)?.port ?? null;
     }
     if (this.hostRe) {
       for (const t of this.tunnels.values()) if (t.sub && name === `${t.sub}.${this.parent}`) return t.port;
@@ -537,6 +562,7 @@ export class TunnelManager {
     if (/^\d+$/.test(sub)) throw new Error("A name of only digits is how tunnels without a name are reached; add a letter.");
     if (this.domain && sub === this.label && (!this.wildcard || this.wbase === this.parent)) throw new Error("That is the dashboard's own name.");
     for (const t of this.tunnels.values()) if (t.port !== port && t.sub === sub) throw new Error(`tunnel-${t.port} already uses ${sub}.`);
+    for (const t of this.tunnels.values()) if (t.port !== port && t.claim && sub.startsWith(t.claim)) throw new Error(`Names that start with ${t.claim} are ${t.app}'s (tunnel-${t.port}); pick another.`);
     if (this.wildcard) {
       // a record of its own would win over the wildcard, so the name would never reach us
       const name = `${sub}.${this.wbase}`;
@@ -591,6 +617,7 @@ export class TunnelManager {
       enabled: true, created: now(), blocked: [], dns: null,
       ...cleanMeta(spec.app, spec.meta),
     };
+    if (spec.claim && t.app) t.claim = this.checkClaim(key, spec.claim);
     return this.add(t);
   }
 
@@ -695,6 +722,7 @@ export class TunnelManager {
     if ("name" in patch) t.name = String(patch.name || "").slice(0, 60);
     if ("ipChecks" in patch) t.ipChecks = patch.ipChecks !== false;
     if ("meta" in patch && t.app) t.meta = cleanMeta(t.app, patch.meta).meta;
+    if ("claim" in patch && t.app) { const c = this.checkClaim(t.port, patch.claim); if (c) t.claim = c; else delete t.claim; }
     if (t.kind === "site") {
       if ("site" in patch) {
         const site = parseSite(patch.site);
@@ -1105,7 +1133,7 @@ export class TunnelManager {
       target: t.site ? t.site.url : t.clone ? t.clone.url : `${t.scheme}://${t.targetHost}:${t.targetPort}`, targetHost: t.targetHost, targetPort: t.targetPort,
       parent: t.parent ?? null, publicPort: t.publicPort ?? null,
       scheme: t.scheme, name: t.name, sub: t.sub || null, title: rt.title, access: t.access, preserveHost: t.preserveHost, ipChecks: t.ipChecks !== false,
-      locked: !!t.lock, lockSet: t.lock?.set || null, app: t.app || null, meta: t.meta || null,
+      locked: !!t.lock, lockSet: t.lock?.set || null, app: t.app || null, meta: t.meta || null, claim: t.claim || null,
       // if this machine is down (burrow/standby.mjs): never the fallback's own password hash
       fallback: t.fallback ? { kind: t.fallback.kind, dir: t.fallback.dir || "", title: t.fallback.title || "", message: t.fallback.message || "",
                                hasPassword: !!t.fallback.lock, status: t.fallback.status || null } : null,

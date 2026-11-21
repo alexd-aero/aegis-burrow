@@ -349,3 +349,28 @@ test("a password handed to another tunnel (lockFrom), even after the first is re
     assert.equal(tm.summary(tm.get(3102)).lock, undefined, "the hash still never leaves");
   } finally { tm.stop(); }
 });
+
+// An addon's tunnel answering for a whole name family (an origin per site it serves: x-<label>).
+test("name families: an addon tunnel answers for its prefix; real names win; nobody else gets inside it", async () => {
+  const { tm } = wildManager();
+  try {
+    tm.certCovers = async () => true;
+    await tm.setNaming({ mode: "wildcard", prefix: "tunnel" });
+    await tm.create({ port: 4000, sub: "radio" });
+    assert.equal((await tm.create({ port: 4100, sub: "engine", claim: "x-" })).claim, null, "only an addon's tunnel can claim");
+    assert.equal(tm.matchHost("x-abc.tunnel.example.com"), null);
+    assert.equal((await tm.create({ port: 4200, sub: "engine2" })).claim, null, "no claim by default");
+    const t = await tm.create({ port: 4300, sub: "sites", app: "webby", claim: "x-" });
+    assert.equal(t.claim, "x-");
+    assert.equal(tm.matchHost("x-ok3g2dfy4yflnjba7xdu6x2w.tunnel.example.com"), 4300);
+    assert.equal(tm.matchHost("x-.tunnel.example.com"), null, "the bare prefix is not a name");
+    assert.equal(tm.matchHost("y-abc.tunnel.example.com"), null);
+    assert.equal(tm.matchHost("a.x-abc.tunnel.example.com"), null, "one label only");
+    assert.equal(tm.matchHost("radio.tunnel.example.com"), 4000);
+    await assert.rejects(tm.create({ port: 4400, sub: "x-mine" }), /webby/, "names inside a claimed family are refused");
+    await assert.rejects(tm.create({ port: 4500, sub: "other", app: "pages", claim: "x-" }), /already answers/);
+    await assert.rejects(tm.update(4300, { claim: "bad" }), /prefix/);
+    await tm.update(4300, { claim: null });
+    assert.equal(tm.matchHost("x-ok3g2dfy4yflnjba7xdu6x2w.tunnel.example.com"), null, "an unclaimed family answers nothing");
+  } finally { tm.stop(); }
+});
