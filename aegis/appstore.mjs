@@ -51,6 +51,10 @@ export const ARCHES = ["amd64", "arm64"];
 export const PORT_RANGE = [20000, 29999];
 export const BUILTIN_VARS = ["APP_ID", "APP_DATA", "PORT", "BIND", "TZ", "PUID", "PGID", "APP_HOST", "APP_URL"];
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+// an app's pictures: a logo and up to this many screenshots, kept here once fetched
+const MEDIA_SHOTS = 6, MEDIA_MAX = 15 << 20, MEDIA_TIMEOUT = 25e3, MEDIA_RETRY = 10 * 60e3;
+const MEDIA_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif", "image/svg+xml": "svg" };
+const mediaTag = (url) => createHash("sha256").update(String(url)).digest("hex").slice(0, 10);
 const RESERVED = new Set(["jobs", "usage", "catalog", "installed", "import"]);    // route names under /appstore/
 const VAR_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 const SECRET_RE = /^SECRET_[A-Z0-9_]{1,32}$/;
@@ -190,6 +194,19 @@ export function checkEntry(raw) {
     p.push("an icon: {letter, color: #rrggbb} (or a small inline SVG; never a link, the dashboard's CSP allows no remote images)");
   }
   if (e.homepage != null && !/^https:\/\/[^\s"<>]+$/.test(String(e.homepage))) p.push("homepage has to be an https:// link");
+  // its logo and screenshots, from the app's own site, docs or repo: the gate fetches them (appMedia), the dashboard never does
+  if (e.media != null) {
+    const m = e.media, https = (u) => typeof u === "string" && u.length <= 600 && /^https:\/\/[^\s"<>]+$/.test(u);
+    if (!isObj(m)) p.push("media is {logo, shots}");
+    else {
+      if (m.logo != null && !https(m.logo)) p.push("media.logo has to be an https:// link to an image");
+      if (m.shots != null && (!Array.isArray(m.shots) || m.shots.length > MEDIA_SHOTS
+          || m.shots.some((s) => !isObj(s) || !https(s.url) || (s.caption != null && (typeof s.caption !== "string" || s.caption.length > 80))
+            || (s.w != null && !Number.isInteger(s.w)) || (s.h != null && !Number.isInteger(s.h)) || (s.source != null && !https(s.source))))) {
+        p.push(`media.shots: up to ${MEDIA_SHOTS} of {url, caption, w, h, source}, each an https:// link`);
+      }
+    }
+  }
   if (!SERVICE_RE.test(String(e.web.service || ""))) p.push("web.service names the Compose service with the web page");
   if (!Number.isInteger(e.web.port) || e.web.port < 1 || e.web.port > 65535) p.push("web.port is the web page's port inside the container");
   if (typeof e.web.path !== "string" || !e.web.path.startsWith("/")) p.push("web.path starts with /");
@@ -459,11 +476,11 @@ export class AppStore extends EventEmitter {
   // appHost:  (sub) => the host name a tunnel called sub will have, or null
   constructor({ dataDir, docker = "docker", run = defaultRunner, log = () => {}, ports = () => [], listening = listeningPorts,
                 tunnels = null, appHost = null, catalogFile = CATALOG_FILE, arch = machineArch(), memory = totalmem(),
-                uid = process.getuid?.() ?? 1000, gid = process.getgid?.() ?? 1000, tz = localTz(), home = homedir(), range = PORT_RANGE } = {}) {
+                uid = process.getuid?.() ?? 1000, gid = process.getgid?.() ?? 1000, tz = localTz(), home = homedir(), range = PORT_RANGE, fetchImpl = null } = {}) {
     super();
     if (!dataDir) throw new Error("AppStore needs a dataDir");
     this.dataDir = resolve(dataDir);
-    Object.assign(this, { docker, run, log, ports, listening, tunnels, appHost, arch, memory, uid, gid, tz, home, range });
+    Object.assign(this, { docker, run, log, ports, listening, tunnels, appHost, arch, memory, uid, gid, tz, home, range, fetchImpl });
     this.appsDir = join(this.dataDir, "apps");
     // Nothing here may stop the gate from starting: a store that can't work says why when asked.
     this.broken = /[:$"'\\#\n]/.test(this.dataDir) ? `The app store can't use ${this.dataDir}: Compose can't take a : $ " ' \\ or # in a volume path.` : null;
@@ -486,11 +503,61 @@ export class AppStore extends EventEmitter {
   catalog() { return [...this.entries.values()].map((e) => structuredClone(e)); }
   catalogView(e) {
     const rec = this.record(e.id);
+    const media = (key, url) => `/__gate/api/appstore/media/${e.id}/${key}?v=${mediaTag(url)}`;
+    const shots = (e.media?.shots || []).map((s, i) => ({ src: media(i, s.url), caption: s.caption || "", w: s.w || null, h: s.h || null,
+                                                          from: (() => { try { return new URL(s.source || s.url).hostname.replace(/^www\./, ""); } catch { return ""; } })() }));
     return { id: e.id, name: e.name, tagline: e.tagline, description: e.description, category: e.category, icon: e.icon, homepage: e.homepage || null,
+             logo: e.media?.logo ? media("logo", e.media.logo) : null, shots,
              arch: e.arch, supported: e.arch.includes(this.arch), minRam: e.minRam, network: e.network, web: e.web,
              options: e.options, fixedPorts: e.fixedPorts, notes: e.notes || null, login: e.login ? { user: e.login.user || null, note: e.login.note || null, generated: !!e.login.secret } : null,
              installed: rec ? rec.state : null };
   }
+  // An app's logo ("logo") or one of its screenshots ("0".."5"): fetched from where the catalog
+  // says (its own site, docs or repo) the first time it's asked for, then kept under
+  // DATA/media/<id>/. Only catalog links are ever fetched, never one a request names. -> {buf, type}
+  async appMedia(id, key) {
+    const e = this.entry(id);
+    const url = key === "logo" ? e.media?.logo : /^[0-9]$/.test(String(key)) ? e.media?.shots?.[Number(key)]?.url : null;
+    if (!url) fail("No such picture.", 404);
+    const dir = join(this.dataDir, "media", id), base = `${key}-${mediaTag(url)}`;
+    for (const [type, ext] of Object.entries(MEDIA_TYPES)) {
+      const f = join(dir, `${base}.${ext}`);
+      if (existsSync(f)) return { buf: readFileSync(f), type };
+    }
+    this.mediaFails ||= new Map(); this.mediaWait ||= new Map();
+    const failedAt = this.mediaFails.get(url);
+    if (failedAt && Date.now() - failedAt < MEDIA_RETRY) fail("That picture couldn't be fetched just now.", 502);
+    if (!this.mediaWait.has(url)) {
+      this.mediaWait.set(url, (async () => {
+        try {
+          const r = await (this.fetchImpl || fetch)(url, { redirect: "follow", signal: AbortSignal.timeout(MEDIA_TIMEOUT), headers: { accept: "image/*" } });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          if (Number(r.headers.get("content-length")) > MEDIA_MAX) throw new Error("too big");
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length > MEDIA_MAX || !buf.length) throw new Error("too big or empty");
+          let type = String(r.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+          const head = buf.subarray(0, 512).toString("latin1");
+          // what it really is, whatever the server called it (a raw.githubusercontent SVG comes as text/plain)
+          if (/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)) type = "image/svg+xml";
+          else if (buf[0] === 0x89 && head.startsWith("\x89PNG")) type = "image/png";
+          else if (buf[0] === 0xff && buf[1] === 0xd8) type = "image/jpeg";
+          else if (head.startsWith("RIFF") && head.slice(8, 12) === "WEBP") type = "image/webp";
+          else if (head.startsWith("GIF8")) type = "image/gif";
+          if (!MEDIA_TYPES[type]) throw new Error(`not a picture (${type || "no type"})`);
+          mkdirSync(dir, { recursive: true });
+          const f = join(dir, `${base}.${MEDIA_TYPES[type]}`);
+          writeFileSync(f + ".part", buf); renameSync(f + ".part", f);
+          return { buf, type };
+        } catch (err) {
+          this.mediaFails.set(url, Date.now());
+          this.log(`appstore: ${id}'s ${key === "logo" ? "logo" : `screenshot ${key}`} didn't come: ${err.message}`);
+          throw err;
+        } finally { this.mediaWait.delete(url); }
+      })());
+    }
+    try { return await this.mediaWait.get(url); } catch { fail("That picture couldn't be fetched.", 502); }
+  }
+
   // Another catalog's app (CasaOS, …) as an entry of this one, for this run.
   addEntry(raw) {
     const problems = checkEntry(raw);

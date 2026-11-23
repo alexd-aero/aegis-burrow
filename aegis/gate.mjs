@@ -1993,6 +1993,16 @@ async function handleApi(req, res, path, url) {
                                               readJson: async () => JSON.parse((await readBody(req, 65536)) || "{}"), audit: (event, extra) => audit(event, req, extra) });
       return sendJson(res, r.status, r.json);
     }
+    // an App Store app's logo or screenshot (appstore.mjs appMedia): fetched once by the gate from the
+    // app's own site, then served from here: the page never loads a picture from anywhere else
+    const am = /^\/__gate\/api\/appstore\/media\/([a-z0-9][a-z0-9-]{1,39})\/(logo|[0-5])$/.exec(path);
+    if (am && req.method === "GET") {
+      try {
+        const { buf, type } = await appstore.appMedia(am[1], am[2]);
+        return send(res, 200, buf, { "Content-Type": type, "Cache-Control": "private, max-age=2592000, immutable",
+                                     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox", "Cross-Origin-Resource-Policy": "same-origin" });
+      } catch (e) { return sendJson(res, e.status || 502, { error: e.message }); }
+    }
     // the app store (aegis/appstore.mjs): its routes return {status, json}
     if (path === "/__gate/api/appstore" || path.startsWith("/__gate/api/appstore/")) {
       const r = await appstoreRoute(appstore, { method: req.method, path: path.slice("/__gate/api/appstore".length) || "/", query: url.searchParams,

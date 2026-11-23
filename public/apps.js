@@ -8,7 +8,7 @@ import { loadExt, applyExt } from "./core/ext.js";
 
 let app = $("#app");                  // a theme's router puts a new one in when Apps comes back (P.mount)
 const P = page("apps");
-const S = { store: null, me: null, tunnels: null, usage: {}, err: null, q: "", cat: "", modal: null, plan: null, planT: null, job: null, jobT: null, timer: null };
+const S = { store: null, me: null, usage: {}, err: null, q: "", cat: "", modal: null, plan: null, planT: null, job: null, jobT: null, timer: null, lb: null };
 const hooks = { mount: [], leave: [] };
 
 const ICON = {
@@ -24,14 +24,39 @@ const STATE = { running: ["ok", "running"], starting: ["warn", "starting"], stop
                 missing: ["err", "missing"], error: ["err", "error"], unknown: ["idle", "–"] };
 const fmtMem = (b) => b == null ? "" : b < 2 ** 30 ? `${Math.round(b / 2 ** 20)} MB` : `${(b / 2 ** 30).toFixed(1)} GB`;
 
-// an app's icon: its letter on its colour
-const appIcon = (a, cls = "") => `<span class="ap-ico ${cls}" style="--c:${h(a.icon?.color || "#7aa7ff")}"><b>${h(a.icon?.letter || (a.name || "?")[0])}</b></span>`;
+// an app's icon: its own logo (fetched by the gate from the app's site), else its letter on its colour
+const appIcon = (a, cls = "") => a.logo
+  ? `<span class="ap-ico logo ${cls}" style="--c:${h(a.icon?.color || "#7aa7ff")}"><img src="${h(a.logo)}" alt="" loading="lazy" decoding="async" data-letter="${h(a.icon?.letter || (a.name || "?")[0])}"></span>`
+  : `<span class="ap-ico ${cls}" style="--c:${h(a.icon?.color || "#7aa7ff")}"><b>${h(a.icon?.letter || (a.name || "?")[0])}</b></span>`;
+// its screenshots, from its own site or docs: a strip to scroll, each opens full size
+const shots = (a) => (a.shots || []).length ? `<div class="ap-shots" role="list">${a.shots.map((s, i) => `<button type="button" class="ap-shot" role="listitem" data-act="shot" data-id="${h(a.id)}" data-i="${i}" title="${h(s.caption || a.name)}">
+    <img src="${h(s.src)}" alt="${h(s.caption || `${a.name} screenshot`)}" loading="lazy" decoding="async"${s.w && s.h ? ` width="${s.w}" height="${s.h}"` : ""}>
+    ${s.caption ? `<span>${h(s.caption)}</span>` : ""}</button>`).join("")}</div>
+  <p class="ap-credit faint">Screenshots from ${h([...new Set(a.shots.map((s) => s.from).filter(Boolean))].join(", ") || "its makers")}</p>` : "";
+function lightbox(a, i) {
+  S.lb?.remove();
+  const list = a.shots || [];
+  const lb = document.createElement("div");
+  lb.className = "ap-lb"; lb.setAttribute("role", "dialog"); lb.setAttribute("aria-modal", "true"); lb.setAttribute("aria-label", `${a.name} screenshots`);
+  const paint = () => {
+    const s = list[i];
+    lb.innerHTML = `<figure><img src="${h(s.src)}" alt="${h(s.caption || a.name)}"><figcaption><b>${h(a.name)}</b>${s.caption ? ` · ${h(s.caption)}` : ""}<span class="faint">${list.length > 1 ? `${i + 1} of ${list.length}` : ""}${s.from ? ` · from ${h(s.from)}` : ""}</span></figcaption></figure>
+      ${list.length > 1 ? `<button type="button" class="ap-lb-go prev" data-lb="-1" aria-label="Previous">${ICON.back}</button><button type="button" class="ap-lb-go next" data-lb="1" aria-label="Next">${ICON.back}</button>` : ""}
+      <button type="button" class="ap-lb-x" data-lb="x" aria-label="Close">✕</button>`;
+  };
+  paint();
+  lb.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-lb]");
+    if (b && b.dataset.lb !== "x") { i = (i + Number(b.dataset.lb) + list.length) % list.length; paint(); return; }
+    if (b || !e.target.closest("img")) { lb.remove(); S.lb = null; }
+  });
+  document.body.append(lb); S.lb = lb;
+}
 
 // ------------------------------------------------------------------ data
 async function load() {
   if (!P.alive()) return;
   try { S.store = await api("/__gate/api/appstore"); S.err = null; setLive(true, S.store.docker?.ok ? "live" : "no docker"); } catch (e) { S.err = e.message; setLive(false, "offline"); }
-  api("/__gate/api/tunnels").then((r) => { S.tunnels = r.tunnels || []; render(); }).catch(() => { S.tunnels = S.tunnels || []; });
   if (S.store?.installed?.length) api("/__gate/api/appstore/usage").then((u) => { S.usage = u.usage || {}; render(); }).catch(() => {});
   render();
   P.ready();
@@ -73,14 +98,6 @@ function storeCard(a) {
     <span class="ap-tags"><em>${h(a.category)}</em>${inst ? '<em class="ok">installed</em>' : ""}${a.supported === false ? `<em class="warn" title="Its images aren't built for ${h(S.store.arch)}">no ${h(S.store.arch)} build</em>` : ""}</span>
   </button>`;
 }
-// what you've published on your tunnels counts as apps too (the ones the App Store put there show above)
-function tunnelApps() {
-  const own = new Set((S.store?.installed || []).map((x) => String(x.address || "").replace(/\/$/, "")).filter(Boolean));
-  return (S.tunnels || []).filter((t) => t.enabled && t.url && !own.has(String(t.url).replace(/\/$/, "")))
-    .map((t) => ({ name: t.name || t.title || (t.host ? t.host.split(".")[0] : `port ${t.port}`), href: t.url, img: t.favicon || "", text: (t.host || "").replace(/\.tunnel\..*$/, ".tunnel…"),
-                   host: t.host || "", ext: true, state: t.health?.up === false ? ["err", "down"] : t.health?.up ? ["ok", "up"] : ["idle", "checking"] }))
-    .sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: "base" }));
-}
 const tile = (o) => `<a class="ap-tile" href="${h(o.href)}"${o.ext ? ' target="_blank" rel="noopener"' : ""} title="${h(o.host || o.text || o.name)}">
     <span class="ap-tile-ico">${o.img ? `<img src="${h(o.img)}" alt="" width="40" height="40" data-fallback="${h((o.name || "?")[0].toUpperCase())}">` : `<b>${h((o.name || "?")[0].toUpperCase())}</b>`}</span>
     <span class="ap-tile-t"><b>${h(o.name)}</b><span>${h(o.text || "")}</span></span>
@@ -95,16 +112,14 @@ function mine() {
   const st = S.store, q = S.q.trim().toLowerCase(), has = (t) => !q || t.toLowerCase().includes(q);
   const others = otherApps().filter((o) => has(`${o.name} ${o.text}`));
   const inst = (st?.installed || []).filter((x) => has(`${((st.apps || []).find((y) => y.id === x.id) || x).name} ${x.id}`));
-  const tuns = tunnelApps().filter((o) => has(`${o.name} ${o.host}`));
   const count = (st?.apps || []).length;
-  const none = !others.length && !inst.length && !tuns.length;
+  const none = !others.length && !inst.length;
   return `<div class="head"><div><h1>Apps</h1><p>Everything you can open here, in one place.</p></div><div class="spacer"></div>${search()}
       <a class="btn primary ap-storebtn" href="#/store">${ICON.bag}<span>App Store</span>${count ? `<em>${count}</em>` : ""}</a></div>
     ${others.length ? `<section class="ap-sec"><h2>Your apps <span class="faint">${others.length}</span></h2><div class="ap-tiles">${others.map(tile).join("")}</div></section>` : ""}
     ${inst.length ? `<section class="ap-sec"><h2>From the App Store <span class="faint">${inst.length}</span></h2><div class="ap-insts">${inst.map(installedCard).join("")}</div></section>` : ""}
-    ${tuns.length ? `<section class="ap-sec"><h2>On your tunnels <span class="faint">${tuns.length}</span></h2><div class="ap-tiles">${tuns.map(tile).join("")}</div></section>` : ""}
     ${none ? `<div class="card panel ap-none">${q ? `<p class="muted">None of your apps is called that.</p><a class="btn sm" href="#/store">Look in the App Store</a>`
-      : S.tunnels === null || !S.me ? '<span class="spin"></span> <span class="muted">Loading…</span>' : `<p>Nothing here yet.</p><p class="muted">Jellyfin, Immich, Home Assistant and ${Math.max(0, count - 3)} more are a click away.</p><a class="btn primary" href="#/store">${ICON.bag} Open the App Store</a>`}</div>` : ""}`;
+      : !S.store || !S.me ? '<span class="spin"></span> <span class="muted">Loading…</span>' : `<p>Nothing here yet.</p><p class="muted">Jellyfin, Immich, Home Assistant and ${Math.max(0, count - 3)} more are a click away.</p><a class="btn primary" href="#/store">${ICON.bag} Open the App Store</a>`}</div>` : ""}`;
 }
 function store() {
   const st = S.store;
@@ -153,6 +168,7 @@ async function openApp(id) {
   S.plan = null;
   modal(`<div class="ap-mh">${appIcon(a, "big")}<div><h2>${h(a.name)}</h2><p class="muted">${h(a.tagline || "")}</p></div>${a.homepage ? `<a class="btn sm ghost" href="${h(a.homepage)}" target="_blank" rel="noopener noreferrer">${ICON.ext} Its site</a>` : ""}</div>
     <p>${h(a.description || "")}</p>
+    ${shots(a)}
     ${a.notes ? `<p class="note-warn small">${h(a.notes)}</p>` : ""}
     ${a.login?.note ? `<p class="muted small">${h(a.login.note)}</p>` : ""}
     <form id="apF" autocomplete="off">
@@ -258,6 +274,7 @@ P.on(document, "click", async (e) => {
     if (act === "close") { S.job = null; closeModal(); }
     else if (act === "cat") { S.cat = el.dataset.v; render(); }
     else if (act === "app") openApp(id);
+    else if (act === "shot") { const a = (S.store.apps || []).find((x) => x.id === id); if (a) lightbox(a, Number(el.dataset.i) || 0); }
     else if (act === "manage") manage(id);
     else if (act === "op") {
       const a = (S.store.apps || []).find((y) => y.id === id) || { id, name: id, icon: {} };
@@ -282,17 +299,26 @@ P.on(document, "click", async (e) => {
 P.on(document, "input", (e) => { if (e.target.id === "apQ") { S.q = e.target.value; render(); } });
 P.on(window, "hashchange", () => { S.q = ""; S.cat = ""; render(); scrollTo({ top: 0 }); });
 // an icon that fails to load shows its letter instead
-addEventListener("error", (e) => { const i = e.target; if (i?.tagName === "IMG" && i.dataset.fallback && i.closest(".ap-tile-ico")) { const b = document.createElement("b"); b.textContent = i.dataset.fallback; i.replaceWith(b); } }, true);
+addEventListener("error", (e) => {
+  const i = e.target; if (i?.tagName !== "IMG") return;
+  if (i.dataset.fallback && i.closest(".ap-tile-ico")) { const b = document.createElement("b"); b.textContent = i.dataset.fallback; i.replaceWith(b); }
+  else if (i.dataset.letter && i.parentElement?.classList.contains("logo")) { const b = document.createElement("b"); b.textContent = i.dataset.letter; i.parentElement.classList.remove("logo"); i.replaceWith(b); }
+  else if (i.closest(".ap-shot")) i.closest(".ap-shot").remove();
+}, true);
 P.on(document, "keydown", (e) => {
+  if (S.lb) {
+    if (e.key === "Escape") { S.lb.remove(); S.lb = null; return; }
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") { S.lb.querySelector(`[data-lb="${e.key === "ArrowLeft" ? -1 : 1}"]`)?.click(); return; }
+  }
   if (e.key === "Escape" && S.modal && !S.job) closeModal();
   if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) { e.preventDefault(); $("#apQ")?.focus(); }
 });
 
 // ------------------------------------------------------------------ the theme's extension, then off we go
-const K = { V, S, hooks, P, get app() { return app; }, $, h, api, post, toast, render, load, appIcon, openApp, manage, follow, installedOf, ICON };
+const K = { V, S, hooks, P, get app() { return app; }, $, h, api, post, toast, render, load, appIcon, shots, lightbox, openApp, manage, follow, installedOf, ICON };
 applyExt("apps", await loadExt("apps"), K);
 
-P.onLeave(() => { clearInterval(S.timer); clearTimeout(S.jobT); clearTimeout(S.planT); S.modal?.remove(); S.modal = null; for (const f of hooks.leave) f(); });
+P.onLeave(() => { clearInterval(S.timer); clearTimeout(S.jobT); clearTimeout(S.planT); S.modal?.remove(); S.modal = null; S.lb?.remove(); S.lb = null; for (const f of hooks.leave) f(); });
 P.mount(() => { app = $("#app"); for (const f of hooks.mount) f(); chrome("apps").then((me) => { S.me = me; render(); }); load(); clearInterval(S.timer); S.timer = setInterval(load, 15000); });
 chrome("apps").then((me) => { S.me = me; render(); });
 load();

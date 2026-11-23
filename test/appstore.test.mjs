@@ -872,3 +872,48 @@ test("a broken catalog file or an odd data path doesn't stop the gate; it only d
   await assert.rejects(odd.plan("memos"), /can't use/);
   await assert.rejects(odd.install("memos"), /can't use/);
 });
+
+// ---------------------------------------------------------------- pictures
+test("pictures: a logo and screenshots from the catalog, fetched once by the gate, kept, typed by what they are", async () => {
+  const root = tmp();
+  const cat = JSON.parse(readFileSync(CATALOG_FILE, "utf8"));
+  const e = structuredClone(cat.apps.find((a) => a.id === "jellyfin"));
+  e.media = { logo: "https://jellyfin.example/logo.svg", shots: [{ url: "https://jellyfin.example/home.png", caption: "Home", w: 1920, h: 1080, source: "https://jellyfin.example/docs" },
+                                                                  { url: "https://jellyfin.example/broken.png" }] };
+  const f = join(root, "cat.json");
+  writeFileSync(f, JSON.stringify({ ...cat, apps: [e] }));
+  assert.deepEqual(checkEntry(e), []);
+  assert.ok(checkEntry({ ...e, media: { logo: "http://plain.example/x.png" } }).some((p) => /media.logo/.test(p)), "https only");
+  assert.ok(checkEntry({ ...e, media: { shots: Array(7).fill({ url: "https://a.example/x.png" }) } }).some((p) => /media.shots/.test(p)), "six at most");
+  const asked = [];
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
+  const fetchImpl = async (url) => {
+    asked.push(url);
+    const body = url.endsWith(".svg") ? Buffer.from('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>') : url.endsWith("home.png") ? png : Buffer.from("<html>not found</html>");
+    // raw.githubusercontent.com serves an SVG as text/plain: what it is decides, not what it's called
+    return { ok: true, status: 200, headers: new Map([["content-type", url.endsWith(".svg") ? "text/plain; charset=utf-8" : "text/html"]]), arrayBuffer: async () => body };
+  };
+  const { store, data } = makeStore({ catalogFile: f });
+  store.fetchImpl = fetchImpl;
+  const view = store.catalogView(store.entry("jellyfin"));
+  assert.match(view.logo, /^\/__gate\/api\/appstore\/media\/jellyfin\/logo\?v=[0-9a-f]{10}$/);
+  assert.equal(view.shots.length, 2);
+  assert.deepEqual({ ...view.shots[0], src: undefined }, { src: undefined, caption: "Home", w: 1920, h: 1080, from: "jellyfin.example" });
+  const logo = await store.appMedia("jellyfin", "logo");
+  assert.equal(logo.type, "image/svg+xml");
+  const shot = await store.appMedia("jellyfin", "0");
+  assert.equal(shot.type, "image/png");
+  assert.equal(shot.buf.length, png.length);
+  // kept: asking again fetches nothing
+  await store.appMedia("jellyfin", "0"); await store.appMedia("jellyfin", "logo");
+  assert.deepEqual(asked, ["https://jellyfin.example/logo.svg", "https://jellyfin.example/home.png"]);
+  assert.ok(existsSync(join(data, "media", "jellyfin")));
+  // a page that isn't a picture is refused, and not asked for again for a while
+  await assert.rejects(store.appMedia("jellyfin", "1"), (err) => err.status === 502);
+  await assert.rejects(store.appMedia("jellyfin", "1"), (err) => err.status === 502);
+  assert.equal(asked.filter((u) => u.endsWith("broken.png")).length, 1);
+  // only what the catalog says: no other key, no other app
+  await assert.rejects(store.appMedia("jellyfin", "5"), (err) => err.status === 404);
+  await assert.rejects(store.appMedia("jellyfin", "../x"), (err) => err.status === 404);
+  await assert.rejects(store.appMedia("nope", "logo"), (err) => err.status === 404);
+});

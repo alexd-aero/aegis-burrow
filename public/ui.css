@@ -2158,6 +2158,31 @@ body[data-aegis-page="apps"] .ap-grid { grid-template-columns: repeat(auto-fill,
 .ap-back { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); text-decoration: none; margin-bottom: 6px; }
 .ap-back:hover { color: var(--text); } .ap-back svg { width: 15px; height: 15px; }
 .ap-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+
+/* Apps: each app's own logo and screenshots (the gate fetches them from the app's site; the page never does) */
+.ap-ico.logo { background: linear-gradient(160deg, #ffffff, #e8ecf5); box-shadow: 0 8px 22px -12px rgba(0,0,0,.65), inset 0 0 0 1px rgba(255,255,255,.7); padding: 7px; }
+.ap-ico.logo.big { padding: 9px; }
+.ap-ico.logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ap-shots { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; margin: 14px -2px 4px; padding: 2px 2px 8px; scrollbar-width: thin; overscroll-behavior-x: contain; }
+.ap-shot { flex: 0 0 min(82%, 440px); scroll-snap-align: start; display: grid; padding: 0; border: 1px solid var(--line-2); border-radius: 12px; overflow: hidden;
+  background: #0a0b0e; color: var(--muted); font: inherit; text-align: left; cursor: zoom-in; transition: border-color .15s, transform .15s; }
+.ap-shot:hover { border-color: var(--line-hi); transform: translateY(-1px); }
+.ap-shot:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 2px; }
+.ap-shot img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; object-position: top center; background: #111318; }
+.ap-shot span { font-size: 12px; padding: 7px 10px; border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ap-credit { font-size: 11.5px; margin: 0 0 10px; }
+.ap-lb { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 3vh 4vw; background: rgba(4,5,8,.97); cursor: zoom-out; }
+.ap-lb figure { margin: 0; display: grid; gap: 12px; justify-items: center; max-width: 100%; }
+.ap-lb img { max-width: 92vw; max-height: 84vh; width: auto; height: auto; border-radius: 10px; box-shadow: 0 30px 80px -20px rgba(0,0,0,.9); cursor: default; background: #111318; }
+.ap-lb figcaption { font-size: 13px; color: #e8ecf5; display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; text-align: center; }
+.ap-lb figcaption .faint { margin-left: 6px; }
+.ap-lb-go, .ap-lb-x { position: fixed; width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(20,22,28,.75); color: #fff;
+  display: grid; place-items: center; cursor: pointer; font: inherit; font-size: 16px; }
+.ap-lb-go:hover, .ap-lb-x:hover { background: rgba(40,44,56,.9); }
+.ap-lb-go svg { width: 18px; height: 18px; }
+.ap-lb-go.prev { left: 2vw; top: 50%; transform: translateY(-50%); } .ap-lb-go.next { right: 2vw; top: 50%; transform: translateY(-50%) rotate(180deg); }
+.ap-lb-x { top: 16px; right: 16px; }
+@media (max-width: 760px) { .ap-shot { flex-basis: 86%; } .ap-lb-go { top: auto; bottom: 18px; transform: none; } .ap-lb-go.next { transform: rotate(180deg); } }
 .ap-tile { position: relative; display: flex; align-items: center; gap: 13px; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--line); text-decoration: none; color: var(--text);
   background: rgba(255,255,255,.025); transition: transform .18s, border-color .18s, background .18s, box-shadow .18s; min-width: 0; }
 .ap-tile:hover { transform: translateY(-2px); border-color: var(--line-hi); background: rgba(255,255,255,.05); box-shadow: 0 16px 34px -20px rgba(0,0,0,.9); }

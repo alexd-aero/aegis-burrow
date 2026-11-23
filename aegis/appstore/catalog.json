@@ -50,7 +50,40 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:8096\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/jellyfin/jellyfin-ux/master/branding/SVG/icon-transparent.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/jellyfin/jellyfin.org/master/static/images/screenshots/home/10.8-home.png",
+            "caption": "Home screen with media libraries",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://jellyfin.org/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/jellyfin/jellyfin.org/master/static/images/screenshots/home/10.8-library.png",
+            "caption": "Movie library poster grid",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://jellyfin.org/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/jellyfin/jellyfin.org/master/static/images/screenshots/home/10.8-details.png",
+            "caption": "Movie details page with cast",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://jellyfin.org/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/jellyfin/jellyfin.org/master/static/images/screenshots/home/10.8-playback.png",
+            "caption": "Video playback with player controls",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://jellyfin.org/"
+          }
+        ]
+      }
     },
     {
       "id": "plex",
@@ -109,7 +142,33 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:32400\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://watch.plex.tv/icons/icon-512x512.png",
+        "shots": [
+          {
+            "url": "https://www.plex.tv/wp-content/uploads/2025/03/movies-and_tv.png",
+            "caption": "Plex home screen with libraries",
+            "w": 2048,
+            "h": 1305,
+            "source": "https://www.plex.tv/your-media/"
+          },
+          {
+            "url": "https://www.plex.tv/wp-content/uploads/2026/07/tv-bones-ui.png",
+            "caption": "Live TV program guide",
+            "w": 2037,
+            "h": 1312,
+            "source": "https://www.plex.tv/your-media/"
+          },
+          {
+            "url": "https://support.plex.tv/wp-content/uploads/sites/4/2013/11/Screen-Shot-2018-12-18-at-6.03.38-PM.png",
+            "caption": "Server dashboard bandwidth graph",
+            "w": 1944,
+            "h": 788,
+            "source": "https://support.plex.tv/articles/200871837-status-and-dashboard/"
+          }
+        ]
+      }
     },
     {
       "id": "immich",
@@ -177,7 +236,40 @@
         "    shm_size: 128mb",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/immich-app/immich/v3.4.2/design/immich-logo.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/immich-app/immich/v3.4.2/docs/static/img/screenshot-dark.webp",
+            "caption": "Photo timeline, desktop plus mobile app",
+            "w": 2420,
+            "h": 1560,
+            "source": "https://immich.app/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/immich-app/immich/v3.4.2/docs/docs/features/img/folder-view-1.webp",
+            "caption": "Folder view browsing the library",
+            "w": 1623,
+            "h": 897,
+            "source": "https://docs.immich.app/features/folder-view"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/immich-app/immich/v3.4.2/docs/docs/features/img/web-edit-interface.webp",
+            "caption": "Built-in photo editor with crop tools",
+            "w": 2604,
+            "h": 1916,
+            "source": "https://docs.immich.app/features/editing"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/immich-app/immich/v3.4.2/docs/docs/features/img/tag-view.webp",
+            "caption": "Tag browser in the web app",
+            "w": 2364,
+            "h": 1584,
+            "source": "https://docs.immich.app/features/tags"
+          }
+        ]
+      }
     },
     {
       "id": "photoprism",
@@ -236,7 +328,40 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:2342\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/photoprism/photoprism/develop/assets/static/icons/logo.svg",
+        "shots": [
+          {
+            "url": "https://dl.photoprism.app/img/ui/2025/desktop-search.jpg",
+            "caption": "Photo search results in cards view",
+            "w": 1400,
+            "h": 950,
+            "source": "https://github.com/photoprism/photoprism#readme"
+          },
+          {
+            "url": "https://www.photoprism.app/features/geocoding/desktop-places-3d.jpg",
+            "caption": "Places 3D globe map view",
+            "w": 1180,
+            "h": 820,
+            "source": "https://www.photoprism.app/features"
+          },
+          {
+            "url": "https://www.photoprism.app/features/metadata/desktop-edit-metadata.jpg",
+            "caption": "Photo metadata editing dialog",
+            "w": 1180,
+            "h": 820,
+            "source": "https://www.photoprism.app/features"
+          },
+          {
+            "url": "https://www.photoprism.app/features/ui/desktop-cards-view.jpg",
+            "caption": "Label browsing with photo selection",
+            "w": 1180,
+            "h": 820,
+            "source": "https://www.photoprism.app/features"
+          }
+        ]
+      }
     },
     {
       "id": "nextcloud",
@@ -304,7 +429,40 @@
         "    image: redis:alpine",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://nextcloud.com/c/uploads/2023/04/nextcloud-logo-icon-blue.svg",
+        "shots": [
+          {
+            "url": "https://nextcloud.com/c/uploads/2026/09/nextcloud-files-details-hub26-summer-1.png",
+            "caption": "Files with sharing details sidebar",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://nextcloud.com/"
+          },
+          {
+            "url": "https://nextcloud.com/c/uploads/2026/02/Nextcloud-Calendar-Hub-26-Summer.jpg",
+            "caption": "Calendar week view",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://nextcloud.com/"
+          },
+          {
+            "url": "https://nextcloud.com/c/uploads/2026/08/Nextcloud-Talk-video-conferencing-1.jpg",
+            "caption": "Talk video call with chat",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://nextcloud.com/"
+          },
+          {
+            "url": "https://nextcloud.com/c/uploads/2026/02/Nextcloud-Office-Write-Hub-26-summer.jpg",
+            "caption": "Office document editor",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://nextcloud.com/"
+          }
+        ]
+      }
     },
     {
       "id": "filebrowser",
@@ -351,7 +509,40 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:80\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/filebrowser/filebrowser/v2.63.23/branding/icon.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/filebrowser/filebrowser/v2.63.23/docs/static/2.jpg",
+            "caption": "File listing in My files",
+            "w": 2801,
+            "h": 2003,
+            "source": "https://github.com/filebrowser/filebrowser/blob/master/docs/README.md"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/filebrowser/filebrowser/v2.63.23/docs/static/4.jpg",
+            "caption": "Built-in file editor",
+            "w": 2801,
+            "h": 2003,
+            "source": "https://github.com/filebrowser/filebrowser/blob/master/docs/README.md"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/filebrowser/filebrowser/v2.63.23/docs/static/3.jpg",
+            "caption": "User management settings",
+            "w": 2801,
+            "h": 2003,
+            "source": "https://github.com/filebrowser/filebrowser/blob/master/docs/README.md"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/filebrowser/filebrowser/v2.63.23/docs/static/5.jpg",
+            "caption": "Command runner below file list",
+            "w": 2801,
+            "h": 2003,
+            "source": "https://github.com/filebrowser/filebrowser/blob/master/docs/README.md"
+          }
+        ]
+      }
     },
     {
       "id": "syncthing",
@@ -420,7 +611,24 @@
         "      - \"22000:22000/udp\"",
         "      - \"21027:21027/udp\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/syncthing/syncthing/main/assets/logo-only.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/syncthing/website/main/static/img/screenshot.png",
+            "caption": "Web GUI folders and devices",
+            "w": 2820,
+            "h": 2094
+          },
+          {
+            "url": "https://raw.githubusercontent.com/syncthing/website/main/static/img/screenshot-dark.png",
+            "caption": "Web GUI in dark theme",
+            "w": 2820,
+            "h": 2094
+          }
+        ]
+      }
     },
     {
       "id": "home-assistant",
@@ -467,7 +675,33 @@
         "      - /run/dbus:/run/dbus:ro",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://www.home-assistant.io/images/favicon.svg",
+        "shots": [
+          {
+            "url": "https://www.home-assistant.io/images/blog/2024-03-dashboard-chapter-1/sections-example-dashboard.png",
+            "caption": "Sections dashboard with rooms and weather",
+            "w": 2486,
+            "h": 1736,
+            "source": "https://www.home-assistant.io/blog/2024/03/04/dashboard-chapter-1/"
+          },
+          {
+            "url": "https://www.home-assistant.io/images/dashboards/home-dashboard-overview.png",
+            "caption": "Built-in Home dashboard by area",
+            "w": 1248,
+            "h": 868,
+            "source": "https://www.home-assistant.io/dashboards/dashboards/"
+          },
+          {
+            "url": "https://www.home-assistant.io/images/blog/2025-12/new-energy-dashboard-layout.png",
+            "caption": "Energy dashboard with usage graphs",
+            "w": 1679,
+            "h": 1521,
+            "source": "https://www.home-assistant.io/blog/2025/12/03/release-202512/"
+          }
+        ]
+      }
     },
     {
       "id": "node-red",
@@ -505,7 +739,33 @@
         "      - \"${BIND}:${PORT}:1880\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://nodered.org/about/resources/media/node-red-icon.svg",
+        "shots": [
+          {
+            "url": "https://nodered.org/blog/content/images/2026/06/nr5-editor-overview.png",
+            "caption": "Node-RED 5.0 flow editor overview",
+            "w": 2800,
+            "h": 1600,
+            "source": "https://nodered.org/blog/2026/06/09/version-5-0-released"
+          },
+          {
+            "url": "https://nodered.org/blog/content/images/2026/06/editor-dark-mode.png",
+            "caption": "Flow editor in dark mode",
+            "w": 2800,
+            "h": 1600,
+            "source": "https://nodered.org/blog/2026/06/09/version-5-0-released"
+          },
+          {
+            "url": "https://nodered.org/images/node-red-screenshot.png",
+            "caption": "Flow editor with wired nodes",
+            "w": 1258,
+            "h": 832,
+            "source": "https://github.com/node-red/node-red#readme"
+          }
+        ]
+      }
     },
     {
       "id": "esphome",
@@ -545,7 +805,40 @@
         "      - \"${BIND}:${PORT}:6052\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://esphome.io/images/logo.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/esphome/esphome.io/current/src/assets/images/blog/unbox-your-creativity-with-esphome-2026-6-0/esphome-device-builder-ui.png",
+            "caption": "Device Builder YAML editor with guide",
+            "w": 1919,
+            "h": 1031,
+            "source": "https://esphome.io/blog/2026/07/02/unbox-your-creativity-with-the-esphome-device-builder/"
+          },
+          {
+            "url": "https://esphome.io/images/device-builder-dashboard.png",
+            "caption": "Device Builder dashboard device list",
+            "w": 1000,
+            "h": 617,
+            "source": "https://esphome.io/blog/2026/06/17/esphome-2026-6/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/esphome/esphome.io/current/src/content/docs/install/images/device-builder-dark.png",
+            "caption": "Device Builder dashboard, dark mode",
+            "w": 1000,
+            "h": 667,
+            "source": "https://esphome.io/install/getting-started/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/esphome/esphome.io/current/src/content/docs/components/images/web_server-v3.png",
+            "caption": "Built-in device web server page",
+            "w": 1908,
+            "h": 905,
+            "source": "https://esphome.io/components/web_server/"
+          }
+        ]
+      }
     },
     {
       "id": "homebox",
@@ -586,7 +879,40 @@
         "      - \"${BIND}:${PORT}:7745\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/sysadminsmedia/homebox/v0.27.1/docs/src/assets/lilbox.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/sysadminsmedia/homebox/v0.27.1/.github/screenshots/2.png",
+            "caption": "Dashboard with stats and locations",
+            "w": 1913,
+            "h": 950,
+            "source": "https://github.com/sysadminsmedia/homebox#screenshots"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/sysadminsmedia/homebox/v0.27.1/.github/screenshots/3.png",
+            "caption": "Item details view",
+            "w": 1912,
+            "h": 945,
+            "source": "https://github.com/sysadminsmedia/homebox#screenshots"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/sysadminsmedia/homebox/v0.27.1/.github/screenshots/8.png",
+            "caption": "Item search results",
+            "w": 1913,
+            "h": 916,
+            "source": "https://github.com/sysadminsmedia/homebox#screenshots"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/sysadminsmedia/homebox/v0.27.1/.github/screenshots/9.png",
+            "caption": "Create item dialog",
+            "w": 1905,
+            "h": 912,
+            "source": "https://github.com/sysadminsmedia/homebox#screenshots"
+          }
+        ]
+      }
     },
     {
       "id": "vaultwarden",
@@ -626,7 +952,33 @@
         "      - \"${BIND}:${PORT}:80\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/dani-garcia/vaultwarden/main/resources/vaultwarden-icon.svg",
+        "shots": [
+          {
+            "url": "https://bitwarden.com/assets/2xTpSA11EOCzx8VIuVffcF/d3bc18e7fc3c3cb0bf1779fad9262cd3/2024-12-02_13-42-14.png",
+            "caption": "Web vault item list",
+            "w": 1162,
+            "h": 646,
+            "source": "https://bitwarden.com/help/getting-started-webvault/"
+          },
+          {
+            "url": "https://bitwarden.com/assets/JcoKvP7eLrZHUEKmjTqgc/0213680bf5546cfc7df498d9931c8d2f/2024-12-02_16-29-59.png",
+            "caption": "Vault health reports page",
+            "w": 1204,
+            "h": 766,
+            "source": "https://bitwarden.com/help/reports/"
+          },
+          {
+            "url": "https://bitwarden.com/assets/1aRyGxLdpcvGF3fM2Bbd17/d67d2ef7eb7904d6fe02d062d736d980/Archive_with_the_web_app.png",
+            "caption": "Vault with filters and item menu",
+            "w": 3372,
+            "h": 1424,
+            "source": "https://bitwarden.com/help/managing-items/"
+          }
+        ]
+      }
     },
     {
       "id": "2fauth",
@@ -667,7 +1019,25 @@
         "      - \"${BIND}:${PORT}:8000\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://docs.2fauth.app/static/2fauth_favicon.svg",
+        "shots": [
+          {
+            "url": "https://docs.2fauth.app/static/2fauth_screenshots_dark.png",
+            "caption": "Five app screens side by side",
+            "w": 1513,
+            "h": 640
+          },
+          {
+            "url": "https://docs.2fauth.app/static/webextension_dark.png",
+            "caption": "Browser extension listing 2FA accounts",
+            "w": 1280,
+            "h": 800,
+            "source": "https://docs.2fauth.app/"
+          }
+        ]
+      }
     },
     {
       "id": "adguard-home",
@@ -718,7 +1088,40 @@
         "      - \"${BIND}:${PORT}:3000\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/AdguardTeam/AdGuardHome/master/client_v2/public/assets/favicon.svg",
+        "shots": [
+          {
+            "url": "https://cdn.adtidy.org/blog/new/6xl6tnew_dashboard.png",
+            "caption": "Dashboard with protection statistics",
+            "w": 1547,
+            "h": 1221,
+            "source": "https://adguard.com/en/blog/adguard-home-beta-version-1-0.html"
+          },
+          {
+            "url": "https://cdn.adtidy.org/content/release_notes/dns/home-v1-0-beta/query_log.png",
+            "caption": "DNS query log",
+            "w": 1547,
+            "h": 1217,
+            "source": "https://adguard.com/en/blog/adguard-home-beta-version-1-0.html"
+          },
+          {
+            "url": "https://cdn.adtidy.org/blog/new/kxclublocklists.png",
+            "caption": "Blocklist management page",
+            "w": 1547,
+            "h": 1083,
+            "source": "https://adguard.com/en/blog/adguard-home-beta-version-1-0.html"
+          },
+          {
+            "url": "https://cdn.adtidy.org/blog/new/w88quclients.png",
+            "caption": "Runtime clients list",
+            "w": 1547,
+            "h": 939,
+            "source": "https://adguard.com/en/blog/adguard-home-beta-version-1-0.html"
+          }
+        ]
+      }
     },
     {
       "id": "pihole",
@@ -775,7 +1178,40 @@
         "      - SYS_NICE",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/pi-hole/graphics/master/Vortex/Vortex.svg",
+        "shots": [
+          {
+            "url": "https://wp-cdn.pi-hole.net/wp-content/uploads/2026/09/v6-dashboard.png",
+            "caption": "V6 dashboard with query graphs",
+            "w": 1280,
+            "h": 800,
+            "source": "https://pi-hole.net/"
+          },
+          {
+            "url": "https://wp-cdn.pi-hole.net/wp-content/uploads/2026/09/v6-query-log.png",
+            "caption": "Query log with allow/deny",
+            "w": 1280,
+            "h": 800,
+            "source": "https://pi-hole.net/"
+          },
+          {
+            "url": "https://wp-cdn.pi-hole.net/wp-content/uploads/2026/09/v6-domains.png",
+            "caption": "Domain management allow/deny lists",
+            "w": 1280,
+            "h": 800,
+            "source": "https://pi-hole.net/"
+          },
+          {
+            "url": "https://wp-cdn.pi-hole.net/wp-content/uploads/2026/09/v6-all-settings.png",
+            "caption": "All settings, DNS server tab",
+            "w": 1280,
+            "h": 800,
+            "source": "https://pi-hole.net/"
+          }
+        ]
+      }
     },
     {
       "id": "paperless-ngx",
@@ -832,7 +1268,40 @@
         "      - \"${BIND}:${PORT}:8000\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/v3.5.1/docs/assets/logo_leaf.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/v3.5.1/docs/assets/screenshots/dashboard.png",
+            "caption": "Dashboard with saved views and stats",
+            "w": 3824,
+            "h": 2786,
+            "source": "https://docs.paperless-ngx.com/#screenshots"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/v3.5.1/docs/assets/screenshots/documents-smallcards.png",
+            "caption": "Document list as small cards",
+            "w": 3824,
+            "h": 2786,
+            "source": "https://docs.paperless-ngx.com/#screenshots"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/v3.5.1/docs/assets/screenshots/editing.png",
+            "caption": "Document detail editor with preview",
+            "w": 3824,
+            "h": 2786,
+            "source": "https://docs.paperless-ngx.com/#screenshots"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/v3.5.1/docs/assets/screenshots/search-results.png",
+            "caption": "Full-text search results",
+            "w": 3824,
+            "h": 2786,
+            "source": "https://docs.paperless-ngx.com/#screenshots"
+          }
+        ]
+      }
     },
     {
       "id": "stirling-pdf",
@@ -873,7 +1342,31 @@
         "      - \"${BIND}:${PORT}:8080\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/Stirling-Tools/Stirling-PDF/main/docs/stirling.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/Stirling-Tools/Stirling-PDF/main/docs/images/home-light.png",
+            "caption": "Home screen with PDF tools",
+            "w": 3200,
+            "h": 1800
+          },
+          {
+            "url": "https://raw.githubusercontent.com/Stirling-Tools/Stirling-PDF/main/docs/images/home.png",
+            "caption": "Home screen in dark mode",
+            "w": 3200,
+            "h": 1800
+          },
+          {
+            "url": "https://github.com/user-attachments/assets/c283aa50-c8a0-4c73-a79d-3ad9e93c66fd",
+            "caption": "File list with PDF viewer",
+            "w": 1922,
+            "h": 1726,
+            "source": "https://github.com/Stirling-Tools/Stirling-PDF/releases/tag/v2.11.0"
+          }
+        ]
+      }
     },
     {
       "id": "memos",
@@ -908,7 +1401,24 @@
         "      - \"${BIND}:${PORT}:5230\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/usememos/memos/main/web/public/favicon.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/usememos/.github/main/assets/previews/timeline-light.png",
+            "caption": "Memo timeline with composer, light theme",
+            "w": 1448,
+            "h": 1086
+          },
+          {
+            "url": "https://raw.githubusercontent.com/usememos/.github/main/assets/previews/timeline-dark.png",
+            "caption": "Memo timeline with composer, dark theme",
+            "w": 1448,
+            "h": 1086
+          }
+        ]
+      }
     },
     {
       "id": "linkding",
@@ -948,7 +1458,26 @@
         "      - \"${BIND}:${PORT}:9090\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/sissbruecker/linkding/master/assets/logo.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/sissbruecker/linkding/master/docs/public/linkding-screenshot.png",
+            "caption": "Bookmark list with tag cloud",
+            "w": 2104,
+            "h": 1302,
+            "source": "https://linkding.link/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/sissbruecker/linkding/master/docs/public/linkding-screenshot-dark.png",
+            "caption": "Bookmark list in dark theme",
+            "w": 2030,
+            "h": 1226,
+            "source": "https://linkding.link/"
+          }
+        ]
+      }
     },
     {
       "id": "actual",
@@ -984,7 +1513,40 @@
         "      - \"${BIND}:${PORT}:5006\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/actualbudget/actual/master/packages/desktop-client/public/android-chrome-512x512.png",
+        "shots": [
+          {
+            "url": "https://actualbudget.org/img/homepage/actual-main-budget.webp",
+            "caption": "Envelope budget across three months",
+            "w": 1900,
+            "h": 1069,
+            "source": "https://actualbudget.org/"
+          },
+          {
+            "url": "https://actualbudget.org/img/homepage/actual-main-transaction.webp",
+            "caption": "Account transactions with tags",
+            "w": 1900,
+            "h": 1069,
+            "source": "https://actualbudget.org/"
+          },
+          {
+            "url": "https://actualbudget.org/img/homepage/actual-report-dashboard-light.webp",
+            "caption": "Reports dashboard with widgets",
+            "w": 1440,
+            "h": 725,
+            "source": "https://actualbudget.org/"
+          },
+          {
+            "url": "https://actualbudget.org/img/homepage/actual-main-budget-dark.webp",
+            "caption": "Budget view in dark theme",
+            "w": 1900,
+            "h": 1069,
+            "source": "https://actualbudget.org/"
+          }
+        ]
+      }
     },
     {
       "id": "vikunja",
@@ -1027,7 +1589,40 @@
         "      - \"${BIND}:${PORT}:3456\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/go-vikunja/vikunja/v2.8.0/frontend/originalMedia/images/logo.svg",
+        "shots": [
+          {
+            "url": "https://vikunja.io/flathub-images/01-task-overview.png",
+            "caption": "Overview with current tasks",
+            "w": 2800,
+            "h": 1700,
+            "source": "https://vikunja.io/"
+          },
+          {
+            "url": "https://media.githubusercontent.com/media/go-vikunja/website/main/src/assets/images/vikunja/05-task-kanban.png",
+            "caption": "Project Kanban board",
+            "w": 2800,
+            "h": 1700,
+            "source": "https://vikunja.io/"
+          },
+          {
+            "url": "https://media.githubusercontent.com/media/go-vikunja/website/main/src/assets/images/vikunja/03-task-gantt.png",
+            "caption": "Project Gantt chart",
+            "w": 2800,
+            "h": 1700,
+            "source": "https://vikunja.io/"
+          },
+          {
+            "url": "https://media.githubusercontent.com/media/go-vikunja/website/main/src/assets/images/vikunja/06-task-detail.png",
+            "caption": "Task detail view",
+            "w": 2800,
+            "h": 1700,
+            "source": "https://vikunja.io/"
+          }
+        ]
+      }
     },
     {
       "id": "freshrss",
@@ -1067,7 +1662,32 @@
         "      - \"${BIND}:${PORT}:80\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/FreshRSS/FreshRSS/edge/p/themes/icons/icon.svg",
+        "shots": [
+          {
+            "url": "https://freshrss.org/images/screenshot.webp",
+            "caption": "Main stream article list",
+            "w": 2454,
+            "h": 1251,
+            "source": "https://freshrss.org/"
+          },
+          {
+            "url": "https://freshrss.org/images/dark-screenshort.webp",
+            "caption": "Article list in dark theme",
+            "w": 2454,
+            "h": 1251,
+            "source": "https://freshrss.org/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/FreshRSS/FreshRSS/edge/docs/img/FreshRSS-screenshot.png",
+            "caption": "Feeds sidebar and reading view",
+            "w": 1387,
+            "h": 856
+          }
+        ]
+      }
     },
     {
       "id": "excalidraw",
@@ -1102,7 +1722,18 @@
         "      - \"${BIND}:${PORT}:80\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/excalidraw/excalidraw/v0.18.1/public/favicon.svg",
+        "shots": [
+          {
+            "url": "https://excalidraw.nyc3.cdn.digitaloceanspaces.com/github%2Fproduct_showcase.png",
+            "caption": "Editor canvas with a wireframe sketch",
+            "w": 1660,
+            "h": 1161
+          }
+        ]
+      }
     },
     {
       "id": "ntfy",
@@ -1146,7 +1777,40 @@
         "      - \"${BIND}:${PORT}:80\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/binwiederhier/ntfy/main/web/src/img/ntfy.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/binwiederhier/ntfy/main/.github/images/screenshot-web-detail.png",
+            "caption": "Web app showing topic notifications",
+            "w": 1131,
+            "h": 765,
+            "source": "https://github.com/binwiederhier/ntfy#readme"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/binwiederhier/ntfy/main/docs/static/img/web-reserve-topic.png",
+            "caption": "Topic menu in web app",
+            "w": 1112,
+            "h": 694,
+            "source": "https://docs.ntfy.sh/subscribe/web/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/binwiederhier/ntfy/main/docs/static/img/web-account.png",
+            "caption": "Account page with usage limits",
+            "w": 1112,
+            "h": 694,
+            "source": "https://docs.ntfy.sh/releases/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/binwiederhier/ntfy/main/docs/static/img/web-token-list.png",
+            "caption": "Access tokens management page",
+            "w": 1112,
+            "h": 694,
+            "source": "https://docs.ntfy.sh/releases/"
+          }
+        ]
+      }
     },
     {
       "id": "gitea",
@@ -1189,7 +1853,40 @@
         "      - \"${BIND}:${PORT}:3000\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/go-gitea/gitea/main/public/assets/img/logo.svg",
+        "shots": [
+          {
+            "url": "https://about.gitea.com/img/home-screenshot.png",
+            "caption": "User dashboard activity and repositories",
+            "w": 2632,
+            "h": 1338,
+            "source": "https://about.gitea.com/"
+          },
+          {
+            "url": "https://dl.gitea.com/screenshots/repo_home.png",
+            "caption": "Repository code view",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://github.com/go-gitea/gitea#screenshots"
+          },
+          {
+            "url": "https://dl.gitea.com/screenshots/repo_pull_request.png",
+            "caption": "Pull request conversation",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://github.com/go-gitea/gitea#screenshots"
+          },
+          {
+            "url": "https://about.gitea.com/img/home-screenshot-2.png",
+            "caption": "Gitea Actions workflow run",
+            "w": 2640,
+            "h": 1300,
+            "source": "https://about.gitea.com/"
+          }
+        ]
+      }
     },
     {
       "id": "code-server",
@@ -1230,7 +1927,26 @@
         "      - \"${BIND}:${PORT}:8443\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/coder/code-server/v4.146.0/src/browser/media/favicon.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/coder/code-server/v4.146.0/docs/assets/screenshot-1.png",
+            "caption": "VS Code welcome page in browser",
+            "w": 1519,
+            "h": 988,
+            "source": "https://coder.com/docs/code-server"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/coder/code-server/v4.146.0/docs/assets/screenshot-2.png",
+            "caption": "Editing a file with explorer",
+            "w": 1519,
+            "h": 988,
+            "source": "https://coder.com/docs/code-server"
+          }
+        ]
+      }
     },
     {
       "id": "portainer",
@@ -1266,7 +1982,40 @@
         "      - \"${BIND}:${PORT}:9000\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/portainer/portainer/HEAD/app/assets/ico/logomark.svg",
+        "shots": [
+          {
+            "url": "https://docs.portainer.io/~gitbook/image?url=https%3A%2F%2Fcontent.gitbook.com%2Fcontent%2FMmwXfSb4bP3JyB8BLrAf%2Fblobs%2FDABZ01BrAzfglOQb7nH0%2F2.20-containers-list.png&width=768&dpr=3&quality=100&sign=eac20c1a2a65d6630d4fe67a2b42a812&sv=3",
+            "caption": "Containers list with status",
+            "w": 1398,
+            "h": 637,
+            "source": "https://docs.portainer.io/user/docker/containers"
+          },
+          {
+            "url": "https://docs.portainer.io/~gitbook/image?url=https%3A%2F%2Fcontent.gitbook.com%2Fcontent%2FMmwXfSb4bP3JyB8BLrAf%2Fblobs%2Fgt2ZhAqf7OMvzVrefT0d%2F2.41.1-home.png&width=768&dpr=3&quality=100&sign=2cf08d0cb16690de91574215a5587c15&sv=3",
+            "caption": "Home environments overview",
+            "w": 1091,
+            "h": 704,
+            "source": "https://docs.portainer.io/user/home"
+          },
+          {
+            "url": "https://docs.portainer.io/~gitbook/image?url=https%3A%2F%2Fcontent.gitbook.com%2Fcontent%2FMmwXfSb4bP3JyB8BLrAf%2Fblobs%2FTF71LscTnJXK3v1eOJKC%2F2.41-images.png&width=768&dpr=3&quality=100&sign=6e837c082230dfbc87176e478b3e5e96&sv=3",
+            "caption": "Image list and pull form",
+            "w": 1192,
+            "h": 742,
+            "source": "https://docs.portainer.io/user/docker/images"
+          },
+          {
+            "url": "https://docs.portainer.io/~gitbook/image?url=https%3A%2F%2Fcontent.gitbook.com%2Fcontent%2FMmwXfSb4bP3JyB8BLrAf%2Fblobs%2Fkr0h0p2CGlKmLnEAwtGw%2F2.20-stacks-list.png&width=768&dpr=3&quality=100&sign=023b8d6d6f462e8d4dd96c3e53efb673&sv=3",
+            "caption": "Stacks list",
+            "w": 1200,
+            "h": 521,
+            "source": "https://docs.portainer.io/user/docker/stacks"
+          }
+        ]
+      }
     },
     {
       "id": "it-tools",
@@ -1302,7 +2051,10 @@
         "      - \"${BIND}:${PORT}:80\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/CorentinTh/it-tools/v2024.10.22-7ca5933/public/android-chrome-512x512.png"
+      }
     },
     {
       "id": "dozzle",
@@ -1340,7 +2092,19 @@
         "      - \"${BIND}:${PORT}:8080\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/amir20/dozzle/main/assets/logo.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/amir20/dozzle/main/docs/public/og-image.png",
+            "caption": "Multi-host container overview dashboard",
+            "w": 1200,
+            "h": 630,
+            "source": "https://dozzle.dev/"
+          }
+        ]
+      }
     },
     {
       "id": "uptime-kuma",
@@ -1375,7 +2139,33 @@
         "      - \"${BIND}:${PORT}:3001\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/louislam/uptime-kuma/master/public/icon.svg",
+        "shots": [
+          {
+            "url": "https://user-images.githubusercontent.com/1336778/212262296-e6205815-ad62-488c-83ec-a5b0d0689f7c.jpg",
+            "caption": "Monitor dashboard, dark mode",
+            "w": 1024,
+            "h": 641,
+            "source": "https://github.com/louislam/uptime-kuma#readme"
+          },
+          {
+            "url": "https://uptime.kuma.pet/img/light.jpg",
+            "caption": "Monitor dashboard, light mode",
+            "w": 1024,
+            "h": 641,
+            "source": "https://github.com/louislam/uptime-kuma#readme"
+          },
+          {
+            "url": "https://user-images.githubusercontent.com/1336778/134628766-a3fe0981-0926-4285-ab46-891a21c3e4cb.png",
+            "caption": "Public status page",
+            "w": 1377,
+            "h": 1148,
+            "source": "https://github.com/louislam/uptime-kuma#readme"
+          }
+        ]
+      }
     },
     {
       "id": "grafana",
@@ -1416,7 +2206,40 @@
         "      - \"${BIND}:${PORT}:3000\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/grafana/grafana/v13.3.1/public/img/grafana_icon.svg",
+        "shots": [
+          {
+            "url": "https://grafana.com/media/grafana/images/grafana-dashboard-english.png",
+            "caption": "Dashboard with time series panels",
+            "w": 3360,
+            "h": 1878,
+            "source": "https://grafana.com/oss/grafana/"
+          },
+          {
+            "url": "https://grafana.com/media/docs/grafana/dashboards-overview/complex-dashboard-example.png",
+            "caption": "Kubernetes ingress monitoring dashboard",
+            "w": 2188,
+            "h": 1992,
+            "source": "https://grafana.com/docs/grafana/latest/fundamentals/dashboards-overview/"
+          },
+          {
+            "url": "https://grafana.com/media/docs/grafana/dashboards/screenshot-dashboard-image-map-v13.1.png",
+            "caption": "Dashboard with bar charts",
+            "w": 2736,
+            "h": 1264,
+            "source": "https://grafana.com/docs/grafana/latest/dashboards/use-dashboards/"
+          },
+          {
+            "url": "https://grafana.com/media/docs/grafana/panels-visualizations/screenshot-explore-split-10.1.png",
+            "caption": "Explore split view, metrics and logs",
+            "w": 1746,
+            "h": 850,
+            "source": "https://grafana.com/docs/grafana/latest/explore/get-started-with-explore/"
+          }
+        ]
+      }
     },
     {
       "id": "glances",
@@ -1459,7 +2282,30 @@
         "      - \"${BIND}:${PORT}:61208\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/nicolargo/glances/develop/docs/_static/Glances%20Logo.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/nicolargo/glances/develop/docs/_static/screenshot-web.png",
+            "caption": "Web UI in the browser",
+            "w": 1917,
+            "h": 1072
+          },
+          {
+            "url": "https://raw.githubusercontent.com/nicolargo/glances/develop/docs/_static/glances-webui-with-alert.png",
+            "caption": "Web UI with containers and alerts",
+            "w": 1280,
+            "h": 753
+          },
+          {
+            "url": "https://raw.githubusercontent.com/nicolargo/glances/develop/docs/_static/glances-summary.png",
+            "caption": "Terminal UI system overview",
+            "w": 1280,
+            "h": 745
+          }
+        ]
+      }
     },
     {
       "id": "changedetection",
@@ -1497,7 +2343,30 @@
         "      - \"${BIND}:${PORT}:5000\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/dgtlmoon/changedetection.io/0.70.4/changedetectionio/static/images/avatar-256x256.png",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/dgtlmoon/changedetection.io/0.70.4/docs/screenshot.png",
+            "caption": "Watch list with diffs and price chart",
+            "w": 1401,
+            "h": 1030
+          },
+          {
+            "url": "https://raw.githubusercontent.com/dgtlmoon/changedetection.io/0.70.4/docs/LLM-change-summary.jpeg",
+            "caption": "AI plain-language change summaries",
+            "w": 1484,
+            "h": 587
+          },
+          {
+            "url": "https://raw.githubusercontent.com/dgtlmoon/changedetection.io/0.70.4/docs/restock-overview.png",
+            "caption": "Restock and price tracking overview",
+            "w": 1032,
+            "h": 383
+          }
+        ]
+      }
     },
     {
       "id": "sonarr",
@@ -1553,7 +2422,26 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:8989\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/Sonarr/Sonarr/develop/Logo/Sonarr.svg",
+        "shots": [
+          {
+            "url": "https://wiki.servarr.com/assets/sonarr/qs_episodenaming.png",
+            "caption": "Episode naming settings page",
+            "w": 1224,
+            "h": 791,
+            "source": "https://wiki.servarr.com/sonarr/quick-start-guide"
+          },
+          {
+            "url": "https://wiki.servarr.com/assets/sonarr/qs_startup.png",
+            "caption": "Empty library on first start",
+            "w": 1526,
+            "h": 494,
+            "source": "https://wiki.servarr.com/sonarr/quick-start-guide"
+          }
+        ]
+      }
     },
     {
       "id": "radarr",
@@ -1609,7 +2497,40 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:7878\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/Radarr/Radarr/develop/Logo/Radarr.svg",
+        "shots": [
+          {
+            "url": "https://radarr.video/img/features/calendar.png",
+            "caption": "Calendar of upcoming releases",
+            "w": 1428,
+            "h": 700,
+            "source": "https://radarr.video/"
+          },
+          {
+            "url": "https://radarr.video/img/features/manualsearch.png",
+            "caption": "Interactive release search results",
+            "w": 1259,
+            "h": 585,
+            "source": "https://radarr.video/"
+          },
+          {
+            "url": "https://radarr.video/img/features/custom-formats-settings.png",
+            "caption": "Custom formats settings",
+            "w": 1267,
+            "h": 563,
+            "source": "https://radarr.video/"
+          },
+          {
+            "url": "https://radarr.video/img/features/blacklist.png",
+            "caption": "Activity blocklist view",
+            "w": 1440,
+            "h": 678,
+            "source": "https://radarr.video/"
+          }
+        ]
+      }
     },
     {
       "id": "lidarr",
@@ -1665,7 +2586,40 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:8686\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/Lidarr/Lidarr/v3.2.1.5196/Logo/Lidarr.svg",
+        "shots": [
+          {
+            "url": "https://wiki.servarr.com/assets/lidarr/quick-start-guide/lidarr_qs_dylan.png",
+            "caption": "Artist page with album list",
+            "w": 1892,
+            "h": 1047,
+            "source": "https://wiki.servarr.com/lidarr/quick-start-guide"
+          },
+          {
+            "url": "https://wiki.servarr.com/assets/lidarr/quick-start-guide/lidarr_qs_addnewdylan.png",
+            "caption": "Add new artist dialog",
+            "w": 1347,
+            "h": 848,
+            "source": "https://wiki.servarr.com/lidarr/quick-start-guide"
+          },
+          {
+            "url": "https://lidarr.audio/img/features/metadata.png",
+            "caption": "Write metadata tags preview",
+            "w": 1853,
+            "h": 843,
+            "source": "https://lidarr.audio/"
+          },
+          {
+            "url": "https://wiki.servarr.com/assets/lidarr/quick-start-guide/lidarr_qs_mediamanagement.png",
+            "caption": "Media management settings",
+            "w": 1896,
+            "h": 1049,
+            "source": "https://wiki.servarr.com/lidarr/quick-start-guide"
+          }
+        ]
+      }
     },
     {
       "id": "prowlarr",
@@ -1704,7 +2658,32 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:9696\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/Prowlarr/Prowlarr/develop/Logo/Prowlarr.svg",
+        "shots": [
+          {
+            "url": "https://prowlarr.com/img/indexer-index.png",
+            "caption": "Indexer list",
+            "w": 1920,
+            "h": 898,
+            "source": "https://prowlarr.com/"
+          },
+          {
+            "url": "https://wiki.servarr.com/assets/prowlarr/search_1_searchscreen.png",
+            "caption": "Manual search screen",
+            "w": 1900,
+            "h": 813,
+            "source": "https://wiki.servarr.com/prowlarr/search"
+          },
+          {
+            "url": "https://wiki.servarr.com/assets/prowlarr/settings_notifications.png",
+            "caption": "Add notification connection picker",
+            "w": 1019,
+            "h": 691
+          }
+        ]
+      }
     },
     {
       "id": "bazarr",
@@ -1752,7 +2731,30 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:6767\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/morpheus65535/bazarr/v1.6.2/frontend/public/images/pwa-512x512.png",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/morpheus65535/bazarr/v1.6.2/frontend/public/images/pwa-wide-series-list.jpeg",
+            "caption": "Series list with episode progress",
+            "w": 1447,
+            "h": 1060
+          },
+          {
+            "url": "https://raw.githubusercontent.com/morpheus65535/bazarr/v1.6.2/frontend/public/images/pwa-wide-series-overview.jpeg",
+            "caption": "Series detail with subtitle languages",
+            "w": 1447,
+            "h": 1060
+          },
+          {
+            "url": "https://raw.githubusercontent.com/morpheus65535/bazarr/v1.6.2/screenshot/bazarr-screenshot.png",
+            "caption": "Episode subtitles view (older UI)",
+            "w": 1898,
+            "h": 1080
+          }
+        ]
+      }
     },
     {
       "id": "qbittorrent",
@@ -1817,7 +2819,33 @@
         "      - \"6881:6881/tcp\"",
         "      - \"6881:6881/udp\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/qbittorrent/qBittorrent/master/dist/unix/menuicons/scalable/apps/qbittorrent.svg",
+        "shots": [
+          {
+            "url": "https://www.qbittorrent.org/img/screenshots/linux/1.webp",
+            "caption": "Main window transfer list",
+            "w": 1228,
+            "h": 809,
+            "source": "https://www.qbittorrent.org/screenshots"
+          },
+          {
+            "url": "https://www.qbittorrent.org/img/screenshots/linux/2.webp",
+            "caption": "Transfer list with torrent details",
+            "w": 1228,
+            "h": 809,
+            "source": "https://www.qbittorrent.org/screenshots"
+          },
+          {
+            "url": "https://www.qbittorrent.org/img/screenshots/linux/4.webp",
+            "caption": "Built-in torrent search engine",
+            "w": 1228,
+            "h": 809,
+            "source": "https://www.qbittorrent.org/screenshots"
+          }
+        ]
+      }
     },
     {
       "id": "transmission",
@@ -1880,7 +2908,33 @@
         "      - \"51413:51413/tcp\"",
         "      - \"51413:51413/udp\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/transmission/transmission/main/icons/hicolor_apps_scalable_transmission.svg",
+        "shots": [
+          {
+            "url": "https://transmissionbt.com/assets/images/homepage/carousel_homepage/screenshot_linux.png",
+            "caption": "GTK client on Linux",
+            "w": 1000,
+            "h": 641,
+            "source": "https://transmissionbt.com/"
+          },
+          {
+            "url": "https://transmissionbt.com/assets/images/homepage/carousel_homepage/screenshot_windows.png",
+            "caption": "Qt client on Windows",
+            "w": 1000,
+            "h": 641,
+            "source": "https://transmissionbt.com/"
+          },
+          {
+            "url": "https://transmissionbt.com/assets/images/homepage/screenshot_mac_full_window.png",
+            "caption": "MacOS client with inspector",
+            "w": 1000,
+            "h": 625,
+            "source": "https://transmissionbt.com/"
+          }
+        ]
+      }
     },
     {
       "id": "navidrome",
@@ -1929,7 +2983,40 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:4533\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://www.navidrome.org/brand/navidrome-logo.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/navidrome/navidrome/v0.64.2/.github/screenshots/ss-desktop-player.png",
+            "caption": "Album grid with play queue",
+            "w": 3316,
+            "h": 2146,
+            "source": "https://github.com/navidrome/navidrome#screenshots"
+          },
+          {
+            "url": "https://www.navidrome.org/screenshots/dark-album-view.webp",
+            "caption": "Album tracks with player bar",
+            "w": 2026,
+            "h": 1508,
+            "source": "https://www.navidrome.org/about/"
+          },
+          {
+            "url": "https://www.navidrome.org/screenshots/light-albums-view.webp",
+            "caption": "Light theme albums grid",
+            "w": 2432,
+            "h": 1452,
+            "source": "https://www.navidrome.org/about/"
+          },
+          {
+            "url": "https://www.navidrome.org/screenshots/spotify-ish.webp",
+            "caption": "Spotify-ish theme albums view",
+            "w": 2048,
+            "h": 1132,
+            "source": "https://www.navidrome.org/about/"
+          }
+        ]
+      }
     },
     {
       "id": "audiobookshelf",
@@ -1977,7 +3064,39 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:80\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/advplyr/audiobookshelf/master/client/static/icon.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/advplyr/audiobookshelf/master/images/DemoLibrary.png",
+            "caption": "Library grid with audio player",
+            "w": 1919,
+            "h": 1017
+          },
+          {
+            "url": "https://www.audiobookshelf.org/showcase/home-books.png",
+            "caption": "Home with continue listening",
+            "w": 1920,
+            "h": 1190,
+            "source": "https://www.audiobookshelf.org/showcase"
+          },
+          {
+            "url": "https://www.audiobookshelf.org/showcase/collections-page.png",
+            "caption": "Collections on bookshelf view",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://www.audiobookshelf.org/showcase"
+          },
+          {
+            "url": "https://www.audiobookshelf.org/showcase/library-stats.png",
+            "caption": "Library statistics page",
+            "w": 3004,
+            "h": 1799,
+            "source": "https://www.audiobookshelf.org/showcase"
+          }
+        ]
+      }
     },
     {
       "id": "calibre-web",
@@ -2028,7 +3147,39 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:8083\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/janeczku/calibre-web/0.6.27/cps/static/icon.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/wiki/janeczku/calibre-web/images/main_screen.png",
+            "caption": "Book library grid, default theme",
+            "w": 1273,
+            "h": 968
+          },
+          {
+            "url": "https://raw.githubusercontent.com/wiki/janeczku/calibre-web/images/caliblur_main_screen.png",
+            "caption": "Library grid in the dark caliBlur theme",
+            "w": 1279,
+            "h": 1113,
+            "source": "https://github.com/janeczku/calibre-web/wiki"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/wiki/janeczku/calibre-web/images/Reader_epub.png",
+            "caption": "Built-in EPUB reader",
+            "w": 1917,
+            "h": 1045,
+            "source": "https://github.com/janeczku/calibre-web/wiki"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/wiki/janeczku/calibre-web/images/admin_page.png",
+            "caption": "Admin settings and user management",
+            "w": 1273,
+            "h": 1119,
+            "source": "https://github.com/janeczku/calibre-web/wiki"
+          }
+        ]
+      }
     },
     {
       "id": "kavita",
@@ -2074,7 +3225,40 @@
         "    ports:",
         "      - \"${BIND}:${PORT}:5000\"",
         "    restart: unless-stopped"
-      ]
+      ],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/Kareadita/Kavita/develop/Logo/kavita.svg",
+        "shots": [
+          {
+            "url": "https://www.kavitareader.com/img/hero/homepage-dark2.png",
+            "caption": "Manga series detail page",
+            "w": 1919,
+            "h": 920,
+            "source": "https://www.kavitareader.com/"
+          },
+          {
+            "url": "https://www.kavitareader.com/img/hero/homepage-dark10.png",
+            "caption": "Comic series detail page",
+            "w": 1920,
+            "h": 917,
+            "source": "https://www.kavitareader.com/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/Kareadita/Wiki-Nextra/main/public/guides/features/readinglists.png",
+            "caption": "Reading lists overview",
+            "w": 2783,
+            "h": 1578,
+            "source": "https://wiki.kavitareader.com/guides/features/readinglists/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/Kareadita/Wiki-Nextra/main/public/guides/user-settings/profile-stats.png",
+            "caption": "User reading statistics profile",
+            "w": 1664,
+            "h": 841,
+            "source": "https://wiki.kavitareader.com/guides/user-settings/profile"
+          }
+        ]
+      }
     },
     {
       "id": "mealie",
@@ -2117,7 +3301,40 @@
         "      - \"${BIND}:${PORT}:9000\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/mealie-recipes/mealie/mealie-next/frontend/public/icon.png",
+        "shots": [
+          {
+            "url": "https://mealie.io/assets/img/home/recipe-page.webp",
+            "caption": "Recipe page with ingredients and steps",
+            "w": 1600,
+            "h": 1000,
+            "source": "https://mealie.io/"
+          },
+          {
+            "url": "https://mealie.io/assets/img/home/meal-planner.webp",
+            "caption": "Weekly meal planner",
+            "w": 1600,
+            "h": 1000,
+            "source": "https://mealie.io/"
+          },
+          {
+            "url": "https://mealie.io/assets/img/home/shopping-list.webp",
+            "caption": "Shopping list grouped by aisle",
+            "w": 1600,
+            "h": 1000,
+            "source": "https://mealie.io/"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/mealie-recipes/mealie/mealie-next/frontend/public/screenshots/home-wide.png",
+            "caption": "Recipe browser with sidebar",
+            "w": 2560,
+            "h": 1460,
+            "source": "https://github.com/mealie-recipes/mealie/tree/mealie-next/frontend/public/screenshots"
+          }
+        ]
+      }
     },
     {
       "id": "grocy",
@@ -2158,7 +3375,40 @@
         "      - \"${BIND}:${PORT}:80\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/grocy/grocy/v4.7.1/public/img/icon.svg",
+        "shots": [
+          {
+            "url": "https://raw.githubusercontent.com/grocy/grocy/v4.7.1/.github/publication_assets/stock.png",
+            "caption": "Stock overview with due dates",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://github.com/grocy/grocy#screenshots"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/grocy/grocy/v4.7.1/.github/publication_assets/mealplan.png",
+            "caption": "Weekly meal plan",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://github.com/grocy/grocy#screenshots"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/grocy/grocy/v4.7.1/.github/publication_assets/chores.png",
+            "caption": "Chores overview",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://github.com/grocy/grocy#screenshots"
+          },
+          {
+            "url": "https://grocy.info/img/nightmode-en.png",
+            "caption": "Stock overview in night mode",
+            "w": 1920,
+            "h": 1080,
+            "source": "https://grocy.info/"
+          }
+        ]
+      }
     },
     {
       "id": "kitchenowl",
@@ -2195,7 +3445,40 @@
         "      - \"${BIND}:${PORT}:8080\"",
         "    restart: unless-stopped"
       ],
-      "options": []
+      "options": [],
+      "media": {
+        "logo": "https://raw.githubusercontent.com/TomBursch/kitchenowl/main/docs/docs/img/logo.png",
+        "shots": [
+          {
+            "url": "https://kitchenowl.org/images/screenshots/List.png",
+            "caption": "Shopping list (mobile)",
+            "w": 1440,
+            "h": 2999,
+            "source": "https://kitchenowl.org/features"
+          },
+          {
+            "url": "https://kitchenowl.org/images/screenshots/Recipe.png",
+            "caption": "Recipe detail (mobile)",
+            "w": 1440,
+            "h": 2999,
+            "source": "https://kitchenowl.org/features"
+          },
+          {
+            "url": "https://kitchenowl.org/images/screenshots/Planner.png",
+            "caption": "Meal planner (mobile)",
+            "w": 1440,
+            "h": 2999,
+            "source": "https://kitchenowl.org/features"
+          },
+          {
+            "url": "https://kitchenowl.org/images/screenshots/Balances_Personal.png",
+            "caption": "Expense balances (mobile)",
+            "w": 1440,
+            "h": 2999,
+            "source": "https://kitchenowl.org/features"
+          }
+        ]
+      }
     }
   ]
 }
