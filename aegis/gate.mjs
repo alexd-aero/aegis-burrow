@@ -880,6 +880,47 @@ async function unlockRoute(t, req, res, url, host) {
   return sendJson(res, 200, { ok: true, next: safeNext(f.next, "/") }, { "Set-Cookie": unlockCookie(req, t) });
 }
 
+// ---------- one password for a tunnel's whole name family ----------
+// A tunnel with a name family (t.claim: an addon that gives each site it serves an
+// address of its own, <claim><label>.<zone>) answers on many names, and an unlock is
+// per name. So a family name that isn't unlocked yet is sent to the tunnel's own name
+// in that zone: unlocked there (or once the password is entered there), it hands the
+// family name a one-time ticket, and that name sets its own unlock. The password is
+// asked once.
+const usedHops = new Map(); // n -> expiry
+// the tunnel's own name to unlock on, for one of its family names (null: not one)
+function claimHop(t, host) {
+  const name = String(host || "").toLowerCase().replace(/:\d+$/, "");
+  const dot = name.indexOf("."), left = name.slice(0, dot);
+  if (!t?.claim || dot < 1 || !left.startsWith(t.claim) || left === t.sub || t.parent != null) return null;
+  const own = `${t.sub || t.port}.${name.slice(dot + 1)}`;
+  if (tunnels.matchHost(own) === t.port) return own;
+  const home = tunnels.homeHost(t) || tunnels.hostFor(t.port);
+  return home && !home.includes(":") && tunnels.matchHost(home) === t.port ? home : null;
+}
+function unlockHop(t, req, res, url, host) {
+  const to = String(url.searchParams.get("to") || "").toLowerCase();
+  const next = safeNext(url.searchParams.get("next"), "/");
+  if (claimHop(t, host) || claimHop(t, to) !== hostOf(req) || tunnels.matchHost(to) !== t.port) {
+    log("unlock hop refused", clientIp(req), JSON.stringify(to).slice(0, 120));
+    return messagePage(res, 404, "Not one of this link's addresses", `${esc(to || "That address")} isn't an address of this link.`);
+  }
+  if (!mayOpen(req, t)) return send(res, 302, "", { Location: "/__gate/unlock?next=" + encodeURIComponent(req.url) });
+  const ticket = seal({ p: t.port, h: to, e: t.lock?.epoch, exp: Date.now() + TICKET_TTL_MS, n: b64u(randomBytes(12)) }, "tgate-unlock-hop");
+  return send(res, 302, "", { Location: `https://${to}/__gate/unlock/callback?t=${encodeURIComponent(ticket)}&next=${encodeURIComponent(next)}` });
+}
+function unlockCallback(t, req, res, url) {
+  const s = unseal(String(url.searchParams.get("t") || ""), "tgate-unlock-hop");
+  const now = Date.now();
+  for (const [k, exp] of usedHops) if (exp < now) usedHops.delete(k);
+  if (!s || s.p !== t.port || s.h !== hostOf(req) || s.e !== t.lock?.epoch || s.exp <= now || usedHops.has(s.n)) {
+    log("unlock ticket refused", clientIp(req), hostOf(req));
+    return messagePage(res, 403, "Unlock expired", 'That unlock link expired. <a href="/">Try again</a>.');
+  }
+  usedHops.set(s.n, s.exp);
+  return send(res, 302, "", { Location: safeNext(url.searchParams.get("next"), "/"), "Set-Cookie": unlockCookie(req, t) });
+}
+
 // Who may open this link, for another gate that wants to clone it. A link behind
 // the Aegis login answers too ("login", and nothing more), so the other side can say why not.
 function burrowInfo(t, res, host) {
@@ -2434,6 +2475,8 @@ async function tunnelRequest(port, req, res, path, url, host) {
   if (path === "/__gate/unlock" && t.access === "password" && t.enabled) return unlockRoute(t, req, res, url, host);
   if (path === "/__gate/burrow" && req.method === "GET") return burrowInfo(t, res, host);
   if (path === "/__gate/clone" && t.access === "password" && t.enabled) return cloneRoute(t, req, res, host);
+  if (path === "/__gate/unlock/hop" && req.method === "GET" && t.access === "password" && t.enabled) return unlockHop(t, req, res, url, host);
+  if (path === "/__gate/unlock/callback" && req.method === "GET" && t.access === "password" && t.enabled) return unlockCallback(t, req, res, url);
   if (path.startsWith("/__gate/")) return handleGate(req, res, path, url, host, false);
   if (!t.enabled) return notFoundPage(res, "paused");
   if (!mayOpen(req, t)) {
@@ -2442,7 +2485,12 @@ async function tunnelRequest(port, req, res, path, url, host) {
     const wantsHtml = req.method === "GET" && (req.headers.accept || "").includes("text/html");
     if (!wantsHtml) return sendJson(res, 401, { error: t.access === "password" ? "password required" : "login required" }, why);
     const next = encodeURIComponent(safeNext(req.url, "/"));
-    if (t.access === "password") return send(res, 302, "", { Location: "/__gate/unlock?next=" + next, ...why });
+    if (t.access === "password") {
+      // one of its family names: unlocked through the tunnel's own name (see claimHop)
+      const hop = claimHop(t, hostOf(req));
+      if (hop) return send(res, 302, "", { Location: `https://${hop}/__gate/unlock/hop?to=${encodeURIComponent(hostOf(req))}&next=${next}`, ...why });
+      return send(res, 302, "", { Location: "/__gate/unlock?next=" + next, ...why });
+    }
     return send(res, 302, "", { Location: mainHost() ? ssoUrl(hostWithPort(req), req.url) : "/__gate/login?next=" + next, ...why });
   }
   tunnels.proxy(port, req, res, { stripCookie: stripGateCookie });
