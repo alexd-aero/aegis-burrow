@@ -192,8 +192,8 @@ export class Widgets {
     if (this.weatherCache.size > 20) this.weatherCache.delete(this.weatherCache.keys().next().value);
     return data;
   }
-  // a place by name -> [{name, admin, country, lat, lon}]. "Apex, NC", "apex nc" and "Raleigh North
-  // Carolina" work too: a US state at the end narrows the search to it (gweather's way).
+  // a place by name -> [{name, admin, country, lat, lon}]. "Springfield, IL", "springfield il" and "Peoria
+  // Illinois" work too: a US state at the end narrows the search to it (gweather's way).
   async geocode(q) {
     q = String(q || "").trim().slice(0, 80);
     if (q.length < 2) return [];
@@ -253,7 +253,7 @@ function resolveState(x) {
   if (!t) return null;
   return t.length === 2 ? STATES[t.toUpperCase()] || null : STATE_NAMES.get(t) || null;
 }
-// "Apex, NC" / "apex nc" / "raleigh north carolina" -> { city, state }
+// "Springfield, IL" / "springfield il" / "peoria illinois" -> { city, state }
 export function parsePlace(q) {
   const clean = String(q).replace(/\s+/g, " ").trim(), parts = clean.split(",").map((x) => x.trim()).filter(Boolean);
   if (parts.length >= 2) { const st = resolveState(parts[1]); if (st) return { city: parts[0], state: st }; return { city: parts[0], state: null }; }

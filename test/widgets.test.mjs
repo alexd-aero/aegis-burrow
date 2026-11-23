@@ -43,21 +43,21 @@ test("weather: Open-Meteo's answer becomes now, hours and days, kept 10 minutes 
 });
 
 test("places: a US state at the end narrows the search (gweather's way)", async () => {
-  assert.deepEqual(parsePlace("Apex, NC"), { city: "Apex", state: "North Carolina" });
-  assert.deepEqual(parsePlace("raleigh north carolina"), { city: "raleigh", state: "North Carolina" });
+  assert.deepEqual(parsePlace("Springfield, IL"), { city: "Springfield", state: "Illinois" });
+  assert.deepEqual(parsePlace("peoria illinois"), { city: "peoria", state: "Illinois" });
   assert.deepEqual(parsePlace("London"), { city: "London", state: null });
   const asked = [];
   const fetchImpl = async (u) => { asked.push(u); return { ok: true, json: async () => ({ results: [
-    { name: "Apex", admin1: "California", country: "United States", country_code: "US", latitude: 33.1, longitude: -117.1 },
-    { name: "Apex", admin1: "North Carolina", country: "United States", country_code: "US", latitude: 35.73, longitude: -78.85 } ] }) }; };
+    { name: "Springfield", admin1: "Missouri", country: "United States", country_code: "US", latitude: 37.2, longitude: -93.3 },
+    { name: "Springfield", admin1: "Illinois", country: "United States", country_code: "US", latitude: 39.8, longitude: -89.65 } ] }) }; };
   const w = new Widgets({ fetchImpl });
-  const got = await w.geocode("Apex, NC");
-  assert.equal(got.length, 1); assert.equal(got[0].admin, "North Carolina"); assert.equal(got[0].lat, 35.73);
-  assert.match(asked[0], /name=Apex&/); assert.match(asked[0], /countryCode=US/);
+  const got = await w.geocode("Springfield, IL");
+  assert.equal(got.length, 1); assert.equal(got[0].admin, "Illinois"); assert.equal(got[0].lat, 39.8);
+  assert.match(asked[0], /name=Springfield&/); assert.match(asked[0], /countryCode=US/);
 });
 
 test("alerts: NWS warnings first, cancelled ones dropped, none asked for outside the US", async () => {
-  const feature = (event, extra = {}) => ({ properties: { status: "Actual", messageType: "Alert", event, headline: `${event} for Wake`, areaDesc: "Wake, NC", expires: "2026-11-20T23:00:00Z", ...extra } });
+  const feature = (event, extra = {}) => ({ properties: { status: "Actual", messageType: "Alert", event, headline: `${event} for Sangamon`, areaDesc: "Sangamon, IL", expires: "2026-11-20T23:00:00Z", ...extra } });
   const geo = { features: [feature("Wind Advisory"), feature("Tornado Warning", { instruction: "TAKE COVER NOW!" }), feature("Flood Watch"), feature("Tornado Watch", { messageType: "Cancel" })] };
   const list = parseAlerts(geo);
   assert.deepEqual(list.map((a) => a.event), ["Tornado Warning", "Flood Watch", "Wind Advisory"]);
