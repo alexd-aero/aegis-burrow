@@ -77,6 +77,7 @@ import { runOnVps, remoteCommand, checkTarget } from "./vpsrun.mjs";
 import { Mdns, lanAddresses } from "./mdns.mjs";
 import { Updater } from "./updater.mjs";
 import { Uptime } from "./uptime.mjs";
+import { tidy } from "./janitor.mjs";
 import { listIntegrations, getIntegration, publicView, forgeDesktops, forgeAction, addonView } from "./integrations.mjs";
 import { AppStore, appstoreRoute } from "./appstore.mjs";
 import { Backups, backupsRoute, fleetSsh } from "./backups.mjs";
@@ -695,6 +696,12 @@ const pack = new Pack({ settings, termix, log, tunnels, addon: { has: (id) => !!
 // Updates from GitHub, by hand or by itself (Settings → Updates)
 const updater = new Updater({ settings, log, exit: () => { burrow.stop(); serveo.stop(); try { uptime.stop(); backups.stop(); } catch { /* not started yet */ } process.exit(0); } });
 // aegis/server.mjs put the version before back by itself: say so, once
+// the janitor (aegis/janitor.mjs): old versions, old backups, cut-off temp files
+{
+  const sweep = () => { try { tidy({ home: HOME, dataDir: DATA, updater, addons, log }); } catch (e) { log("janitor:", e.message); } };
+  setTimeout(sweep, 3 * 60e3).unref();            // after the new version's 60 s trial
+  setInterval(sweep, 86400e3).unref();
+}
 updater.onRolledBack = (b) => notify("aegis", { level: "critical", key: "rolled-back", title: `Aegis × Burrow ${b.failed} didn't start, so ${b.to} is back`,
   body: `v${b.failed} ${b.why || "failed"}. Aegis went back to v${b.to} by itself; everything you set up is as it was. v${b.failed} is held back from auto-update (Settings → Updates → Versions to allow it again).`,
   link: "/__gate/settings#updates" });

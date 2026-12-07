@@ -262,6 +262,8 @@ function bucket(list, key, value, max) {
 // browsers won't open these ("unsafe ports"); below 1024 is the system's
 const UNSAFE_PORTS = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
 
+const METRICS_EVERY = 10 * 60e3;    // traffic numbers to disk (they live in memory meanwhile)
+
 export class TunnelManager {
   constructor({ dataDir, domain, quick, forbiddenPorts, log, naming, edge, onNaming }) {
     this.dataDir = dataDir;
@@ -535,20 +537,25 @@ export class TunnelManager {
     try { saved = JSON.parse(readFileSync(this.file("metrics.json"), "utf8")); } catch { /* none */ }
     for (const port of this.tunnels.keys()) this.runtime(port, saved[port]);
   }
-  save() {
-    const write = (name, obj) => {
+  // tunnels.json: only when it changed. metrics.json (traffic, visitors, latency) is big and
+  // changes all the time, so it goes to disk every METRICS_EVERY, and on stop.
+  save({ metrics = false } = {}) {
+    const write = (name, text) => {
       const tmp = this.file(name + ".tmp");
-      writeFileSync(tmp, JSON.stringify(obj));
+      writeFileSync(tmp, text);
       renameSync(tmp, this.file(name));
     };
     try {
-      write("tunnels.json", { tunnels: [...this.tunnels.values()], l4: [...this.l4.values()] });
+      const cfg = JSON.stringify({ tunnels: [...this.tunnels.values()], l4: [...this.l4.values()] });
+      if (cfg !== this.savedCfg) { write("tunnels.json", cfg); this.savedCfg = cfg; }
+      if (!metrics && Date.now() - (this.metricsAt || 0) < METRICS_EVERY) return;
       const m = {};
       for (const [port, rt] of this.live) {
         m[port] = { stats: rt.stats, clients: [...rt.clients.values()].map(({ sockets, ...c }) => ({ ...c, active: 0 })),
                     recent: rt.recent, lat: rt.lat.slice(-200), favicon: rt.favicon, title: rt.title };
       }
-      write("metrics.json", m);
+      write("metrics.json", JSON.stringify(m));
+      this.metricsAt = Date.now();
     } catch (e) { this.log("tunnels: save failed", e.message); }
   }
   runtime(port, saved) {
@@ -1770,5 +1777,5 @@ h1{font-size:17px;margin:0 0 6px}p{margin:0;color:#8a8f97}code{font:12px ui-mono
     });
   }
 
-  stop() { clearInterval(this.saveTimer); clearInterval(this.healthTimer); clearTimeout(this.bootTimer); this.edge.stop(); this.quick?.stopAll(); this.save(); }
+  stop() { clearInterval(this.saveTimer); clearInterval(this.healthTimer); clearTimeout(this.bootTimer); this.edge.stop(); this.quick?.stopAll(); this.save({ metrics: true }); }
 }

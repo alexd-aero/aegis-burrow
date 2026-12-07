@@ -22,7 +22,7 @@
 // than `slowMs` for `confirm` checks in a row.
 //
 // What is kept per monitor, in data/uptime.json (mode 600, written atomically:
-// tmp + rename, at most every 30 s): the last 24 h of checks (1440 at most),
+// tmp + rename, at most every 10 minutes, and at once for settings): the last 24 h of checks (1440 at most),
 // hourly rollups for 90 days (the 24 h / 7 d / 30 d / 90 d uptime comes from
 // them) and the incidents: when it went down, why, for how long.
 //
@@ -374,7 +374,7 @@ export class Uptime {
     this.link = link || null;
     this.dashboardUrl = dashboardUrl || (() => null);
     this.concurrency = Math.max(1, Math.floor(Number(concurrency)) || DEFAULTS.concurrency);
-    this.saveDelay = saveDelay ?? 30e3;
+    this.saveDelay = saveDelay ?? 10 * 60e3;          // check results: every 10 minutes (each save rewrites the whole history)
     this.custom = [];              // the user's monitors, in the order they were made
     this.tunnelPrefs = {};         // port -> {enabled, name, interval, confirm, slowMs}: what the user changed on a tunnel's monitor
     this.tunnelList = new Map();   // port -> what Burrow said about it last

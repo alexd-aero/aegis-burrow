@@ -461,7 +461,7 @@ class Job {
 }
 
 // ------------------------------------------------------------------ the host
-const KEEP_VERSIONS = 3;          // an addon's checkouts before its last updates, for Roll back
+const KEEP_VERSIONS = 1;          // an addon's checkout before its last update, for Roll back
 
 export class Addons {
   // dir:      where checkouts and data live (AEGIS_HOME/addons)
@@ -922,6 +922,15 @@ export class Addons {
       writeFileSync(join(dir, "kept.json"), JSON.stringify({ version: v, at: Date.now(), before }));
       for (const x of this.keptVersions(id).slice(KEEP_VERSIONS)) rmSync(join(this.addonDir(id), "versions", x.dir), { recursive: true, force: true });
     } catch { rmSync(repo, { recursive: true, force: true }); }
+  }
+  // checkouts past KEEP_VERSIONS, for every addon (Aegis before 3.0.2 kept three): how many went
+  pruneVersions() {
+    let ids = [], n = 0;
+    try { ids = readdirSync(this.dir); } catch { return 0; }
+    for (const id of ids) for (const x of this.keptVersions(id).slice(KEEP_VERSIONS)) {
+      rmSync(join(this.addonDir(id), "versions", x.dir), { recursive: true, force: true }); n++;
+    }
+    return n;
   }
   keptVersions(id) {
     const root = join(this.addonDir(id), "versions");

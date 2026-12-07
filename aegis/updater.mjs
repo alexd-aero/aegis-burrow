@@ -50,7 +50,7 @@ const FRESH = 2 * 60 * 1000;             // a check younger than this is good en
 const LOG_TTL = 3600 * 1000;
 export const VERSIONS = join(HOME, "versions");
 export const BOOT = join(DATA, "boot.json");
-const KEEP = 4;                          // earlier versions kept whole (~2 MB each)
+const KEEP = 2;                          // earlier versions kept whole (~3 MB each)
 const TRIAL_MS = 60 * 1000;              // a new version that runs this long is fine
 const V_RE = /^\d+\.\d+\.\d+$/;
 const versionOf = (dir) => { try { return JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version || null; } catch { return null; } };
@@ -151,7 +151,7 @@ export class Updater {
   prune() {
     const list = this.kept();
     const ok = list.filter((x) => !x.broken), bad = list.filter((x) => x.broken);
-    for (const x of [...ok.slice(KEEP), ...bad.slice(2)]) rmSync(join(VERSIONS, x.dir), { recursive: true, force: true });
+    for (const x of [...ok.slice(KEEP), ...bad.slice(1)]) rmSync(join(VERSIONS, x.dir), { recursive: true, force: true });
   }
 
   // what you can go back (or forward) to: kept here, or a release on GitHub
