@@ -91,6 +91,7 @@ import { execFile } from "node:child_process";
 import { scryptSync, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { networkInterfaces } from "node:os";
 import { isIP } from "node:net";
 import { Edge } from "./edge.mjs";
 import { WorkerFront } from "./workerfront.mjs";
@@ -213,6 +214,41 @@ export function checkLock(lock, password) {
 }
 
 const now = () => Date.now();
+
+// ---- where a tunnel points
+const bare = (host) => String(host ?? "").trim().replace(/^\[([^\]]*)\]$/, "$1");               // [::1] -> ::1, as connections want it
+const hostPort = (host, port) => `${isIP(bare(host)) === 6 ? `[${bare(host)}]` : host}:${port}`;     // and back, as addresses are written
+// is that this machine? (its own names and loopback, or an address one of its cards has)
+const isHere = (host) => /^(localhost|0\.0\.0\.0|::1?|127(\.\d{1,3}){3})$/i.test(bare(host))
+  || Object.values(networkInterfaces()).some((l) => (l || []).some((i) => i.address === bare(host)));
+function cleanHost(v) {
+  const host = bare(v) || "127.0.0.1";
+  if (isIP(host)) return host;
+  if (/^[a-z]+:\/\//i.test(host)) throw new Error("The target is a machine and a port, like 192.168.1.20 and 8096, without http://.");
+  if (/:\d+$/.test(host)) throw new Error("The target's port goes in its own field.");
+  if (!/^[a-zA-Z0-9_](?:[a-zA-Z0-9._-]{0,252})$/.test(host)) throw new Error("That target host does not look right.");
+  return host;
+}
+function cleanPort(v) {
+  const p = Number(v);
+  if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error("Target port must be 1-65535.");
+  return p;
+}
+const schemeOf = (v) => (v === "http" || v === "https" ? v : null);
+
+// a page title as people wrote it: "Tom &amp; Jerry" -> "Tom & Jerry"
+const NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", copy: "\u00a9", reg: "\u00ae", trade: "\u2122", hellip: "\u2026", mdash: "\u2014", ndash: "\u2013",
+  laquo: "\u00ab", raquo: "\u00bb", lsquo: "\u2018", rsquo: "\u2019", ldquo: "\u201c", rdquo: "\u201d", bull: "\u2022", middot: "\u00b7", times: "\u00d7", deg: "\u00b0",
+  eacute: "\u00e9", egrave: "\u00e8", agrave: "\u00e0", ccedil: "\u00e7", ntilde: "\u00f1", ouml: "\u00f6", uuml: "\u00fc", auml: "\u00e4", szlig: "\u00df" };
+export function entities(text) {
+  return String(text ?? "").replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,8}));/gi, (all, dec, hex, name) => {
+    if (name) return NAMED[name.toLowerCase()] ?? all;
+    const c = dec ? Number(dec) : parseInt(hex, 16);
+    return c >= 32 && c <= 0x10ffff && !(c >= 0xd800 && c <= 0xdfff) ? String.fromCodePoint(c) : all;
+  });
+}
+// headers about one connection, not about the answer: each side has its own
+const HOP = ["connection", "keep-alive", "proxy-connection"];
 const DNS_COMMENT = "aegis (burrow tunnels)";
 // Do Cloudflare's and Google's public resolvers both answer for name?
 async function publicDnsAnswers(name) {
@@ -282,6 +318,8 @@ export class TunnelManager {
     this.quick = quick;                       // QuickTunnels, used while no domain is linked
     this.forbidden = new Set(forbiddenPorts || []);
     this.log = log || console.log;
+    this.answerWithin = 120000;   // how long an app may take to start answering
+    this.queue = Promise.resolve();         // see turn()
     this.tunnels = new Map();     // port -> config
     this.live = new Map();        // port -> runtime (stats, clients, recent, sockets, health)
     // raw TCP and UDP (burrow/l4.mjs): kept apart from the HTTP tunnels; Aegis wires the hooks
@@ -531,7 +569,7 @@ export class TunnelManager {
   load() {
     try {
       const cfg = JSON.parse(readFileSync(this.file("tunnels.json"), "utf8"));
-      for (const t of cfg.tunnels || []) { delete t.blockTypes; this.tunnels.set(t.port, t); }   // 2.32's file-type blocking is gone
+      for (const t of cfg.tunnels || []) { delete t.blockTypes; if (t.targetHost) t.targetHost = bare(t.targetHost); this.tunnels.set(t.port, t); }   // 2.32's file-type blocking is gone
       for (const t of cfg.l4 || []) if ((t?.kind === "tcp" || t?.kind === "udp") && Number.isInteger(t.port)) this.l4.set(t.port, t);
     } catch { /* first run */ }
     let saved = {};
@@ -582,10 +620,17 @@ export class TunnelManager {
   // A Workers Custom Domain's own DNS record (AAAA 100::, read-only): Cloudflare
   // makes and removes it with the Custom Domain.
   static isFrontRecord(r) { return r.type === "AAAA" && r.content === "100::" && !!r.meta?.read_only; }
+  // What was typed (or pasted whole: https://grafana.example.com/) -> "grafana", or null
+  tidySub(sub) {
+    let v = String(sub ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/[/?#].*$/, "").replace(/\.$/, "");
+    for (const zone of this.domain ? [this.wbase, this.parent, ...this.domainChoices().map((d) => d.zone)].sort((a, b) => b.length - a.length) : []) {
+      if (v.endsWith("." + zone)) { v = v.slice(0, -zone.length - 1); break; }
+    }
+    return v || null;
+  }
   async checkSub(port, sub, { ignoreFront = false } = {}) {
-    if (sub == null || sub === "") return null;
-    sub = String(sub).trim().toLowerCase().replace(/\.$/, "");
-    if (this.parent && sub.endsWith("." + this.parent)) sub = sub.slice(0, -this.parent.length - 1);
+    sub = this.tidySub(sub);
+    if (!sub) return null;
     if (!SUB_RE.test(sub)) throw new Error("A name is 1-40 letters, digits and dashes (not at the ends), like grafana.");
     if (/^tunnel-\d+-/.test(sub)) throw new Error("Names that start with tunnel-PORT- are Burrow's own; pick another.");
     if (/^\d+$/.test(sub)) throw new Error("A name of only digits is how tunnels without a name are reached; add a letter.");
@@ -615,7 +660,11 @@ export class TunnelManager {
     if (r.status === 404) throw new Error(`Nothing at ${site.url} (404). Is ${site.provider === "github" ? "GitHub" : "GitLab"} Pages switched on for it?`);
   }
 
-  async create(spec) {
+  // One at a time: a name or a key found free is still free when it's taken, however many ask at once.
+  turn(fn) { const p = this.queue.then(() => fn()); this.queue = p.catch(() => {}); return p; }
+
+  async create(spec) { return this.turn(() => this.createNow(spec || {})); }
+  async createNow(spec) {
     if (spec.kind === "tcp" || spec.kind === "udp") return this.createL4(spec);
     if (spec.site) return this.createSite(spec);
     if (spec.clone) return this.createClone(spec);
@@ -630,17 +679,15 @@ export class TunnelManager {
     const key = mirror ? this.freeKey() : port;
     const { access, lock } = this.checkAccess(null, spec);
     const twin = mirror ? this.tunnels.get(port) : null;                                      // a mirror forwards where its twin does
-    const targetHost = String(spec.targetHost || twin?.targetHost || "127.0.0.1").trim() || "127.0.0.1";
-    if (!/^[a-zA-Z0-9.\-:\[\]]{1,253}$/.test(targetHost)) throw new Error("That target host does not look right.");
-    const targetPort = Number(spec.targetPort || twin?.targetPort || port);
-    if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) throw new Error("Target port must be 1-65535.");
+    const targetHost = cleanHost(spec.targetHost || twin?.targetHost), targetPort = cleanPort(spec.targetPort || twin?.targetPort || port);
+    this.checkNotUs(targetHost, targetPort);
     const on = spec.parent != null ? this.checkPublicPort(spec.parent, spec.publicPort, { app: spec.app }) : null;
     const sub = on ? null : await this.checkSub(key, spec.sub);
     const home = on ? {} : this.homeFields(spec.domain);
     const t = {
       sub, ...(on || {}), ...home,
       port: key, targetHost, targetPort,
-      scheme: ["http", "https"].includes(spec.scheme) ? spec.scheme : await this.detectScheme(targetHost, targetPort),
+      scheme: schemeOf(spec.scheme) || await this.detectScheme(targetHost, targetPort) || "http", autoScheme: !schemeOf(spec.scheme),
       name: String(spec.name || "").slice(0, 60),
       access, lock,
       preserveHost: !!spec.preserveHost,
@@ -649,6 +696,14 @@ export class TunnelManager {
     };
     if (spec.claim && t.app) t.claim = this.checkClaim(key, spec.claim);
     return this.add(t);
+  }
+
+  // a tunnel to Aegis's own ports would lead back into itself
+  checkNotUs(host, port) { if (this.forbidden.has(port) && isHere(host)) throw new Error("That is Aegis itself."); }
+  // the tunnel that already puts a port of this machine online, whatever its own number is
+  localTarget(port) {
+    const l = [...this.tunnels.values()].filter((t) => !t.kind && t.targetPort === Number(port) && isHere(t.targetHost));
+    return l.find((t) => t.parent == null) || l[0] || null;
   }
 
   // a site's, a clone's or a mirror's key: the first free one above 65535
@@ -719,7 +774,7 @@ export class TunnelManager {
     if (t.parent != null) this.onPorts?.();
     this.refreshFavicon(port, true);
     this.healthOne(port);
-    this.log("tunnels: created", port, "->", t.site ? t.site.url : t.clone ? `clone of ${t.clone.url}` : `${t.scheme}://${t.targetHost}:${t.targetPort}`, t.access);
+    this.log("tunnels: created", port, "->", t.site ? t.site.url : t.clone ? `clone of ${t.clone.url}` : `${t.scheme}://${hostPort(t.targetHost, t.targetPort)}`, t.access);
     return this.summary(t);
   }
 
@@ -734,67 +789,111 @@ export class TunnelManager {
     return { access, lock };
   }
 
+  // An edit is all or nothing: everything is checked on a copy first, so one that's
+  // refused has changed nothing. What needs no looking up (a block, the switch) never waits.
   async update(port, patch) {
+    patch = patch || {};
+    const waits = ["sub", "domain", "domains", "site", "sourcePassword", "targetHost", "targetPort", "scheme", "publicPort", "claim"].some((k) => k in patch);
+    return waits ? this.turn(() => this.updateNow(port, patch)) : this.updateNow(port, patch);
+  }
+  async updateNow(port, patch) {
     if (this.l4.has(Number(port))) return this.updateL4(this.l4.get(Number(port)), patch);
     const t = this.get(port);
     if (!t) throw new Error("No such tunnel.");
-    if ((t.kind === "site" || t.kind === "clone") && "sub" in patch && this.domain && !patch.sub) throw new Error(`A ${t.kind} needs an address of its own.`);
-    if ("enabled" in patch) {
-      t.enabled = !!patch.enabled;
-      if (!t.enabled) this.kick(port, null);
+    port = t.port;
+    const was = structuredClone(t), d = structuredClone(t);
+    let fresh = false;                      // it shows something else now: its icon, title and health are looked up again
+    let shut = null;                        // connections to end: true = all of them, or one address
+
+    if ("name" in patch) d.name = String(patch.name || "").trim().slice(0, 60);
+    if ("enabled" in patch) { d.enabled = !!patch.enabled; if (!d.enabled) shut = true; }
+    if ("ipChecks" in patch) d.ipChecks = patch.ipChecks !== false;
+    if ("meta" in patch && t.app) d.meta = cleanMeta(t.app, patch.meta).meta;
+    if ("claim" in patch && t.app) { const c = this.checkClaim(port, patch.claim); if (c) d.claim = c; else delete d.claim; }
+    if ("publicPort" in patch && t.parent != null) d.publicPort = this.checkPublicPort(t.parent, patch.publicPort, { self: port, app: t.app }).publicPort;
+
+    const newLock = !!patch.password || (patch.lockFrom != null && patch.lockFrom !== "");
+    if ("access" in patch || newLock) {
+      Object.assign(d, this.checkAccess(d, patch));
+      // the door closed, or its lock changed: whoever is inside comes in again (who may, does so by itself)
+      if ((was.access === "public" && d.access !== "public") || (was.access === "password" && (d.access === "login" || newLock))) shut = true;
     }
-    if ("publicPort" in patch && t.parent != null) t.publicPort = this.checkPublicPort(t.parent, patch.publicPort, { self: t.port, app: t.app }).publicPort;
-    if (t.parent != null && ("enabled" in patch || "publicPort" in patch)) this.onPorts?.();
-    if ("access" in patch || patch.password || (patch.lockFrom != null && patch.lockFrom !== "")) {
-      const { access, lock } = this.checkAccess(t, patch);
-      if (lock !== t.lock) this.log("tunnels:", t.port, "has a new password; whoever had the old one is out");
-      t.access = access; t.lock = lock;
-    }
-    if ("name" in patch) t.name = String(patch.name || "").slice(0, 60);
-    if ("ipChecks" in patch) t.ipChecks = patch.ipChecks !== false;
-    if ("meta" in patch && t.app) t.meta = cleanMeta(t.app, patch.meta).meta;
-    if ("claim" in patch && t.app) { const c = this.checkClaim(t.port, patch.claim); if (c) t.claim = c; else delete t.claim; }
+
     if (t.kind === "site") {
       if ("site" in patch) {
         const site = parseSite(patch.site);
-        if (site.url !== t.site.url) { await this.checkSite(site); t.site = site; t.targetHost = site.host; this.refreshFavicon(port, true); }
+        if (site.url !== t.site.url) { await this.checkSite(site); d.site = site; d.targetHost = site.host; fresh = true; }
       }
     } else if (t.kind === "clone") {
       // the original's password again (it changed, and the old clone key with it)
-      if (patch.sourcePassword) { t.clone.key = await this.cloneApi.key(t.clone.host, patch.sourcePassword); t.clone.lost = null; this.refreshFavicon(port, true); }
+      if (patch.sourcePassword) { d.clone.key = await this.cloneApi.key(t.clone.host, patch.sourcePassword); d.clone.lost = null; fresh = true; }
     } else {
-    if ("preserveHost" in patch) t.preserveHost = !!patch.preserveHost;
-    if ("scheme" in patch && ["http", "https"].includes(patch.scheme)) t.scheme = patch.scheme;
-    if ("targetHost" in patch || "targetPort" in patch) {
-      if (patch.targetHost) t.targetHost = String(patch.targetHost).trim();
-      if (patch.targetPort) t.targetPort = Number(patch.targetPort);
-      t.scheme = await this.detectScheme(t.targetHost, t.targetPort);
-      this.refreshFavicon(port, true);
+      if ("preserveHost" in patch) d.preserveHost = !!patch.preserveHost;
+      if (patch.targetHost) d.targetHost = cleanHost(patch.targetHost);
+      if (patch.targetPort != null && patch.targetPort !== "") d.targetPort = cleanPort(patch.targetPort);
+      const moved = d.targetHost !== t.targetHost || d.targetPort !== t.targetPort, picked = schemeOf(patch.scheme);
+      if (moved) this.checkNotUs(d.targetHost, d.targetPort);
+      if (picked) { d.scheme = picked; d.autoScheme = false; }
+      else if (patch.scheme === "auto" || (moved && d.autoScheme !== false)) {
+        d.scheme = await this.detectScheme(d.targetHost, d.targetPort) || d.scheme;       // off right now: what it was
+        if (patch.scheme === "auto") d.autoScheme = true;
+      }
+      if (moved || d.scheme !== t.scheme) fresh = true;
     }
+
+    if (patch.block) {
+      const ip = String(patch.block).trim();
+      if (!isIP(ip)) throw new Error("Only an IP address can be blocked.");
+      if (!d.blocked.includes(ip)) d.blocked.push(ip);
+      if (shut !== true) shut = ip;
     }
-    if (patch.block) { if (!t.blocked.includes(patch.block)) t.blocked.push(patch.block); this.kick(port, patch.block); }
-    if (patch.unblock) t.blocked = t.blocked.filter((ip) => ip !== patch.unblock);
+    if (patch.unblock) d.blocked = d.blocked.filter((ip) => ip !== patch.unblock);
+
     if ("domains" in patch) {
       const known = new Set(this.extraZones());
-      t.domains = [...new Set((Array.isArray(patch.domains) ? patch.domains : []).map((z) => String(z).toLowerCase()))].filter((z) => known.has(z));
-      if (!t.domains.length) delete t.domains;
-      const hz = t.home && this.zoneOfHome(t.home);
-      if (hz && !(t.domains || []).includes(hz) && this.extras.find((d) => d.zone === hz)?.picked) delete t.home;   // unpicked where it lived: back to the main domain
+      d.domains = [...new Set((Array.isArray(patch.domains) ? patch.domains : []).map((z) => String(z).toLowerCase()))].filter((z) => known.has(z));
+      if (!d.domains.length) delete d.domains;
+      const hz = d.home && this.zoneOfHome(d.home);
+      if (hz && !(d.domains || []).includes(hz) && this.extras.find((x) => x.zone === hz)?.picked) delete d.home;   // unpicked where it lived: back to the main domain
     }
-    if ("domain" in patch && t.parent == null && this.setHome(t, patch.domain)) this.log("tunnels:", t.port, "now lives on", t.home || "the main domain");
+    const rehomed = "domain" in patch && t.parent == null && this.setHome(d, patch.domain);
+
+    // its name: only looked up when it's another one
+    let renamed = false;
     if ("sub" in patch) {
-      const sub = await this.checkSub(t.port, patch.sub);
-      if (sub !== (t.sub || null)) {
-        if (this.domain) await this.unpublish(t.port);          // the old name's record goes
-        t.sub = sub;
-        t.dns = null;
-        this.log("tunnels:", t.port, "is now at", this.hostFor(t.port) || `${sub || "its default name"} (once a domain is linked)`);
-      }
+      const sub = this.tidySub(patch.sub);
+      if ((t.kind === "site" || t.kind === "clone") && this.domain && !sub) throw new Error(`A ${t.kind} needs an address of its own.`);
+      if (sub !== (t.sub || null)) { d.sub = await this.checkSub(port, sub); renamed = true; }
     }
-    if (patch.resetStats) { const rt = this.runtime(port); rt.stats = newStats(); rt.recent = []; rt.lat = []; rt.clients = new Map(); }
+
+    // ---- everything holds: now it happens
+    if (renamed && this.domain) await this.unpublish(port);                  // the old name's record goes
+    if (this.get(port) !== t) throw new Error("No such tunnel.");            // removed meanwhile
+    for (const k of new Set([...Object.keys(was), ...Object.keys(d)])) {     // only what this edit changed: another one may have gone by
+      if (JSON.stringify(d[k]) === JSON.stringify(was[k])) continue;
+      if (k in d) t[k] = d[k]; else delete t[k];
+    }
+    if (newLock) this.log("tunnels:", port, "has a new password; whoever had the old one is out");
+    if (rehomed) this.log("tunnels:", port, "now lives on", t.home || "the main domain");
+    if (renamed) { t.dns = null; this.log("tunnels:", port, "is now at", this.hostFor(port) || `${t.sub || "its default name"} (once a domain is linked)`); }
+    const rt = this.runtime(port);
+    if (t.publicPort !== was.publicPort) t.dns = null;
+    if (t.parent != null && ("enabled" in patch || "publicPort" in patch)) this.onPorts?.();
+    if (patch.resetStats) this.resetStats(rt);
+    if (shut) this.kick(port, shut === true ? null : shut);
+    if (fresh) { rt.title = rt.favicon = null; rt.health.up = null; this.refreshFavicon(port, true); }
+    if (fresh || (t.enabled && !was.enabled)) this.healthOne(port);
     if (this.domain && (!t.dns || t.dns.error)) await this.publish(port);
     this.save();
     return this.summary(t);
+  }
+  // the numbers start over; whoever is connected right now still is
+  resetStats(rt) {
+    rt.stats = newStats(); rt.recent = []; rt.lat = []; rt.seconds = [];
+    for (const [ip, c] of rt.clients) {
+      if (c.active > 0) Object.assign(c, { first: now(), requests: 0, bytesIn: 0, bytesOut: 0, ws: 0 });
+      else rt.clients.delete(ip);
+    }
   }
 
   // A tunnel's password, handed to another one ({lockFrom: PORT} on create or update):
@@ -809,12 +908,13 @@ export class TunnelManager {
     throw new Error(`Tunnel ${from} has no password to hand over.`);
   }
 
-  async remove(port) {
+  async remove(port) { return this.turn(() => this.removeNow(port)); }
+  async removeNow(port) {
     if (this.l4.has(Number(port))) return this.removeL4(this.l4.get(Number(port)));
     const t = this.get(port);
     if (!t) throw new Error("No such tunnel.");
     // the ports on its address go with it
-    for (const c of [...this.tunnels.values()]) if (c.parent === t.port) await this.remove(c.port);
+    for (const c of [...this.tunnels.values()]) if (c.parent === t.port) await this.removeNow(c.port);
     if (t.lock) {
       for (const [k, v] of this.retired) if (Date.now() - v.at > 15 * 60e3) this.retired.delete(k);
       this.retired.set(t.port, { lock: t.lock, at: Date.now() });
@@ -1283,9 +1383,9 @@ export class TunnelManager {
       quick: quick ? { state: quick.state, error: quick.error } : null,
       kind: t.kind || "port", site: t.site ? { provider: t.site.provider, url: t.site.url } : null,
       clone: t.clone ? { url: t.clone.url, host: t.clone.host, access: t.clone.access, name: t.clone.name, lost: t.clone.lost || null } : null,
-      target: t.site ? t.site.url : t.clone ? t.clone.url : `${t.scheme}://${t.targetHost}:${t.targetPort}`, targetHost: t.targetHost, targetPort: t.targetPort,
+      target: t.site ? t.site.url : t.clone ? t.clone.url : `${t.scheme}://${hostPort(t.targetHost, t.targetPort)}`, targetHost: t.targetHost, targetPort: t.targetPort,
       parent: t.parent ?? null, publicPort: t.publicPort ?? null,
-      scheme: t.scheme, name: t.name, sub: t.sub || null, title: rt.title, access: t.access, preserveHost: t.preserveHost, ipChecks: t.ipChecks !== false,
+      scheme: t.scheme, autoScheme: t.autoScheme === true, name: t.name, sub: t.sub || null, title: rt.title, access: t.access, preserveHost: t.preserveHost, ipChecks: t.ipChecks !== false,
       locked: !!t.lock, lockSet: t.lock?.set || null, app: t.app || null, meta: t.meta || null, claim: t.claim || null,
       // if this machine is down (burrow/standby.mjs): never the fallback's own password hash
       fallback: t.fallback ? { kind: t.fallback.kind, dir: t.fallback.dir || "", title: t.fallback.title || "", message: t.fallback.message || "",
@@ -1438,7 +1538,7 @@ export class TunnelManager {
     const h = { ...req.headers, ...extra };
     delete h[CLONE_HEADER];
     if (!t.preserveHost) {
-      h.host = `${t.targetHost}:${t.targetPort}`;
+      h.host = hostPort(t.targetHost, t.targetPort);
       // Apps compare Origin/Referer with Host (CSRF and WebSocket checks), so
       // rewrite our public origin to the upstream one, as Host was.
       const pub = `https://${String(req.headers.host || "").toLowerCase()}`;
@@ -1474,9 +1574,10 @@ export class TunnelManager {
     if (cookie) headers.cookie = cookie; else delete headers.cookie;
     const site = t.kind === "site", clone = t.kind === "clone";
     const mod = t.scheme === "https" ? httpsRequest : httpRequest;
-    const up = mod({ host: t.targetHost, port: t.targetPort, method: req.method, path: site ? this.sitePath(t, req.url) : req.url, headers,
-                     agent: site || clone ? siteAgent : t.scheme === "https" ? httpsAgent : httpAgent, timeout: 120000 }, (upRes) => {
+    const answered = (upRes) => {
       status = upRes.statusCode;
+      upRes.socket?.setTimeout(0);           // it's answering: a quiet stream may be as quiet as it likes
+      upRes.on("error", () => { finish("upstream reset"); res.destroy(); });      // the rest won't come: say so, don't leave the visitor waiting
       if (clone) {
         const locked = upRes.headers["x-burrow-gate"];
         if (locked === "password" || locked === "login") {
@@ -1488,32 +1589,54 @@ export class TunnelManager {
         this.cloneBack(t);
       }
       const out = { ...upRes.headers };
+      for (const k of HOP) delete out[k];
       if (site && out.location) out.location = this.siteLocation(t, out.location);
       if (clone) {
         if (out.location) out.location = this.cloneLocation(t, out.location);
         if (out["set-cookie"]) out["set-cookie"] = this.cloneCookies(t, out["set-cookie"]);
         delete out["strict-transport-security"];    // ours to say, not the original's
       }
-      res.writeHead(upRes.statusCode, out);
+      try { res.writeHead(upRes.statusCode, out); }
+      catch (e) { upRes.destroy(); return failed(Object.assign(new Error(e.message), { code: "HPE_INVALID_HEADER_TOKEN" })); }
       upRes.on("data", (d) => { outB += d.length; });
-      upRes.pipe(res);
       upRes.on("end", () => finish());
-      upRes.on("error", () => finish("upstream reset"));
-    });
-    up.on("timeout", () => up.destroy(new Error("timeout")));
-    up.on("error", (e) => {
+      upRes.pipe(res);
+    };
+    const failed = (e) => {
+      if (done) return;
       if (!res.headersSent) {
         const o = appTrouble(e, { scheme: t.scheme, host: t.targetHost, port: t.targetPort });
         status = o.code === "APP-SLOW" ? 504 : 502;
         // down since: when the health check first missed it (it looks every few seconds)
         const since = rt.health.up === false ? rt.health.since : 0;
-        trouble(status, { ...o, stop: "app", since, auto: o.code === "APP-MISMATCH" || o.code === "APP-CERTIFICATE" ? 0 : 6, why: `${t.targetHost}:${t.targetPort}: ${e.code || e.message}` });
+        trouble(status, { ...o, stop: "app", since, auto: o.code === "APP-MISMATCH" || o.code === "APP-CERTIFICATE" ? 0 : 6, why: `${hostPort(t.targetHost, t.targetPort)}: ${e.code || e.message}` });
       } else res.destroy();
       finish(e.code || e.message);
-    });
+    };
+    // Nothing to send along and nothing changed by asking: such a request may go twice. An app that
+    // closes a kept connection just as we use it looks like a crash; a new connection tells.
+    const light = /^(GET|HEAD|OPTIONS)$/.test(req.method) && !req.headers["transfer-encoding"] && !(Number(req.headers["content-length"]) > 0);
+    let up = null;
+    const send = (again) => {
+      let mine;
+      try {
+        mine = up = mod({ host: t.targetHost, port: t.targetPort, method: req.method, path: site ? this.sitePath(t, req.url) : req.url, headers, timeout: this.answerWithin,
+                          ...(again ? { agent: false, rejectUnauthorized: site || clone } : { agent: site || clone ? siteAgent : t.scheme === "https" ? httpsAgent : httpAgent }) }, answered);
+      } catch (e) { return failed(e); }
+      mine.on("timeout", () => mine.destroy(new Error("timeout")));
+      mine.on("error", (e) => {
+        if (!done && !again && light && !status && mine.reusedSocket && /^(ECONNRESET|EPIPE)$/.test(e.code || "")) return send(true);
+        failed(e);
+      });
+      if (light) mine.end(); else req.pipe(mine);
+    };
     req.on("data", (d) => { inB += d.length; });
-    res.on("close", () => finish(done ? undefined : (status ? undefined : "client closed")));
-    req.pipe(up);
+    // the visitor is done, or left: the app hears about it either way
+    res.on("close", () => {
+      finish(status ? undefined : "client closed");
+      if (!res.writableFinished) up?.destroy();
+    });
+    send(false);
   }
 
   proxyUpgrade(port, req, socket, head, { stripCookie }) {
@@ -1527,14 +1650,35 @@ export class TunnelManager {
     const mod = t.scheme === "https" ? httpsRequest : httpRequest;
     const started = now();
     const clone = t.kind === "clone";      // out on the internet: its certificate is checked
-    const up = mod({ host: t.targetHost, port: t.targetPort, method: req.method, path: req.url, headers,
-                     rejectUnauthorized: clone, ...(clone ? { servername: t.clone.host } : {}) });
+    let settled = false;
+    // it never opened: the visitor is told, and it's in the tunnel's requests
+    const refused = (status, error) => {
+      if (settled) return; settled = true;
+      this.record(rt, c, { method: "WS", path: req.url, status, ms: now() - started, inB: 0, outB: 0, error });
+    };
+    const answer = (code, text) => { if (!socket.destroyed) socket.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); };
+    socket.on("error", () => socket.destroy());
+    let up;
+    try {
+      up = mod({ host: t.targetHost, port: t.targetPort, method: req.method, path: req.url, headers, agent: false, timeout: this.answerWithin,
+                 rejectUnauthorized: clone, ...(clone ? { servername: t.clone.host } : {}) });
+    } catch (e) { answer(502, "Bad Gateway"); return refused(502, e.code || e.message); }
+    // read while it waits: that's how leaving is noticed (what it says early goes along once the app is there)
+    const early = head?.length ? [head] : [];
+    const listen = (d) => { early.push(d); if (early.length > 64) socket.pause(); };
+    const left = () => { refused(0, "client closed"); up.destroy(); socket.destroy(); };
+    socket.on("data", listen); socket.once("end", left); socket.once("close", left); socket.resume();
     up.on("upgrade", (upRes, upSocket, upHead) => {
+      if (settled || socket.destroyed) return upSocket.destroy();
+      settled = true;
+      socket.removeListener("close", left); socket.removeListener("end", left); socket.removeListener("data", listen);
       const lines = [`HTTP/1.1 ${upRes.statusCode} ${upRes.statusMessage}`];
       for (let i = 0; i < upRes.rawHeaders.length; i += 2) lines.push(`${upRes.rawHeaders[i]}: ${upRes.rawHeaders[i + 1]}`);
       socket.write(lines.join("\r\n") + "\r\n\r\n");
       if (upHead?.length) socket.write(upHead);
-      if (head?.length) upSocket.write(head);
+      for (const d of early) upSocket.write(d);
+      // small messages at once, and a side that vanished without a word is noticed
+      for (const s of [socket, upSocket]) { s.setTimeout?.(0); s.setNoDelay?.(true); s.setKeepAlive?.(true, 30000); }
       rt.wsActive++; c.active++; c.ws++; rt.stats.ws++;
       c.sockets.add(socket);
       let inB = 0, outB = 0, closed = false;
@@ -1543,15 +1687,27 @@ export class TunnelManager {
       const close = () => {
         if (closed) return; closed = true;
         rt.wsActive--; c.active = Math.max(0, c.active - 1); c.sockets.delete(socket);
-        this.record(rt, c, { method: "WS", path: req.url, status: 101, ms: now() - started, inB, outB });
+        this.record(rt, c, { method: "WS", path: req.url, status: 101, ms: null, inB, outB });
         socket.destroy(); upSocket.destroy();
       };
       upSocket.pipe(socket).pipe(upSocket);
       socket.on("close", close); upSocket.on("close", close);
       socket.on("error", close); upSocket.on("error", close);
     });
-    up.on("response", (upRes) => { socket.end(`HTTP/1.1 ${upRes.statusCode} ${upRes.statusMessage}\r\n\r\n`); });
-    up.on("error", () => socket.destroy());
+    // turned down: the app's own words go through
+    up.on("response", (upRes) => {
+      refused(upRes.statusCode);
+      const lines = [`HTTP/1.1 ${upRes.statusCode} ${upRes.statusMessage}`];
+      for (let i = 0; i < upRes.rawHeaders.length; i += 2) {
+        if (!HOP.includes(upRes.rawHeaders[i].toLowerCase()) && upRes.rawHeaders[i].toLowerCase() !== "transfer-encoding") lines.push(`${upRes.rawHeaders[i]}: ${upRes.rawHeaders[i + 1]}`);
+      }
+      if (socket.destroyed) return upRes.destroy();
+      socket.write(lines.join("\r\n") + "\r\nConnection: close\r\n\r\n");
+      upRes.on("error", () => socket.destroy());
+      upRes.pipe(socket);
+    });
+    up.on("timeout", () => up.destroy(new Error("timeout")));
+    up.on("error", (e) => { if (settled) return; refused(502, e.code || e.message); answer(e.message === "timeout" ? 504 : 502, e.message === "timeout" ? "Gateway Timeout" : "Bad Gateway"); });
     up.end();
   }
 
@@ -1566,20 +1722,34 @@ export class TunnelManager {
       s.once("error", () => end(false));
     });
   }
+  // "https", "http", or null while nothing answers there
   detectScheme(host, port) {
     return new Promise((resolve) => {
-      const s = tlsConnect({ host, port, rejectUnauthorized: false, timeout: 1500, servername: /^[\d.:]+$/.test(host) ? undefined : host });
+      let there = false;
+      const s = tlsConnect({ host, port, rejectUnauthorized: false, timeout: 1500, servername: isIP(host) ? undefined : host });
       const end = (v) => { s.destroy(); resolve(v); };
+      s.once("connect", () => { there = true; });
       s.once("secureConnect", () => end("https"));
-      s.once("timeout", () => end("http"));
-      s.once("error", () => end("http"));
+      s.once("timeout", () => end(there ? "http" : null));
+      s.once("error", () => end(there ? "http" : null));
     });
   }
   async healthOne(port) {
     const t = this.get(port);
     if (!t) return;
     const rt = this.runtime(port);
-    const r = await this.probe(t.targetHost, t.targetPort);
+    const { targetHost, targetPort } = t;
+    const r = await this.probe(targetHost, targetPort);
+    if (this.live.get(port) !== rt || t.targetHost !== targetHost || t.targetPort !== targetPort) return;     // removed or pointed elsewhere meanwhile
+    // it just came up: only now can it say whether it speaks HTTP or HTTPS
+    if (r.up && rt.health.up !== true && t.autoScheme === true) {
+      this.detectScheme(targetHost, targetPort).then((scheme) => {
+        if (!scheme || t.autoScheme !== true || t.scheme === scheme || t.targetHost !== targetHost || t.targetPort !== targetPort) return;
+        t.scheme = scheme; this.save();
+        this.log("tunnels:", port, "speaks", scheme.toUpperCase());
+        this.refreshFavicon(port, true);
+      });
+    }
     if (rt.health.up !== r.up) rt.health.since = now();
     rt.health.up = r.up; rt.health.ms = r.ms; rt.health.checked = now();
     rt.health.history.push({ t: now(), up: r.up, ms: r.ms });
@@ -1595,14 +1765,14 @@ export class TunnelManager {
       const site = t.kind === "site", clone = t.kind === "clone";
       const req = mod({ host: t.targetHost, port: t.targetPort, path: site ? this.sitePath(t, path) : path, method: "GET", timeout: 5000,
                         rejectUnauthorized: site || clone, agent: site || clone ? siteAgent : undefined,
-                        headers: { host: site ? t.site.host : clone ? t.clone.host : (t.preserveHost && this.hostFor(t.port)) || `${t.targetHost}:${t.targetPort}`,
+                        headers: { host: site ? t.site.host : clone ? t.clone.host : (t.preserveHost && this.hostFor(t.port)) || hostPort(t.targetHost, t.targetPort),
                                    ...(clone && t.clone.key ? { [CLONE_HEADER]: t.clone.key } : {}),
                                    "user-agent": "aegis/1 (favicon)", accept: "*/*" } }, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && limit > 0) {
           res.resume();
           try {
-            const u = new URL(site ? this.siteLocation(t, res.headers.location) : res.headers.location, `${t.scheme}://${t.targetHost}:${t.targetPort}${path}`);
-            if (u.hostname === t.targetHost || u.hostname === "localhost" || u.hostname === this.hostFor(t.port)) {
+            const u = new URL(site ? this.siteLocation(t, res.headers.location) : res.headers.location, `${t.scheme}://${hostPort(t.targetHost, t.targetPort)}${path}`);
+            if (bare(u.hostname) === t.targetHost || u.hostname === "localhost" || u.hostname === this.hostFor(t.port)) {
               return resolve(this.fetchTarget(t, u.pathname + u.search, limit - 1));
             }
           } catch { /* ignore */ }
@@ -1628,8 +1798,8 @@ export class TunnelManager {
     const candidates = [];
     if (page && page.status < 400 && /html/i.test(page.type)) {
       const html = page.body.toString("utf8", 0, 200000);
-      const title = /<title[^>]*>([^<]{1,140})<\/title>/i.exec(html);
-      rt.title = title ? title[1].replace(/\s+/g, " ").trim() : rt.title;
+      const title = /<title[^>]*>([^<]{1,600})<\/title>/i.exec(html);
+      rt.title = (title && entities(title[1]).replace(/\s+/g, " ").trim().slice(0, 140)) || rt.title;
       const links = html.match(/<link\b[^>]*>/gi) || [];
       const scored = [];
       for (const l of links) {
@@ -1766,7 +1936,7 @@ export class TunnelManager {
       return [...byPort.values()]
         .filter((p) => !this.forbidden.has(p.port) && !NOT_HTTP.has(p.port) && p.process !== "cloudflared")
         .map((p) => ({ ...p, local: p.addrs.some((a) => a === "0.0.0.0" || a === "::" || a === "*" || a.startsWith("127.") || a === "::1"),
-                       tunneled: this.tunnels.has(p.port) }))
+                       ...((t) => ({ tunneled: !!t, tunnel: t ? { port: t.port, host: this.hostFor(t.port), name: t.name || "" } : null }))(this.localTarget(p.port) || this.tunnels.get(p.port)) }))
         // containers and named web servers first, then the rest by port
         .sort((a, b) => (/\(/.test(b.process) - /\(/.test(a.process)) || (!!b.process - !!a.process) || a.port - b.port);
     });

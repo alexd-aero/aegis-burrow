@@ -66,7 +66,7 @@ WebSockets work the same way.
 | `GET /tunnels` | every tunnel, with its address, access, traffic, the domains it can live on |
 | `POST /tunnels` | publish: `{port, name?, sub?, access?: "login"\|"password"\|"public", password?, domain?, targetHost?, targetPort?, scheme?}` |
 | `GET /tunnels/<port>` | one tunnel, with its clients |
-| `PATCH /tunnels/<port>` | change: `{name, sub, access, password, enabled, domains, targetHost, targetPort, scheme, ipChecks, preserveHost}` |
+| `PATCH /tunnels/<port>` | change: `{name, sub, access, password, enabled, domains, targetHost, targetPort, scheme, ipChecks, preserveHost}`. All or nothing: a refused edit changes nothing. `scheme` is `"http"`, `"https"` or `"auto"` (found out from the app, again whenever it comes back up). |
 | `DELETE /tunnels/<port>` | unpublish |
 | `POST /tunnels/<port>/kick {ip?}` | drop its clients (or one address) |
 | `POST /tunnels/<port>/scan` | run every client through the IP checks |

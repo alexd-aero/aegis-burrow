@@ -2714,7 +2714,7 @@ function isPageLoad(req) {
 
 // ---------- tunnel hosts ----------
 
-const burrowLink = (port) => `${mainHost() ? `https://${mainHost()}` : ""}/__gate/tunnels#/${port}`;
+const burrowLink = (port) => `${mainHost() ? `https://${mainHost()}` : ""}/__gate/tunnels#/t/${port}`;
 // our pages on a name that isn't anyone's still need their font
 const wantsFont = (req) => req.url === "/__gate/fonts/inter.woff2";
 function notFoundPage(req, res, why, port = null) {
@@ -3448,7 +3448,7 @@ const uptime = new Uptime({
   dashboardUrl: () => (mainHost() ? `https://${mainHost()}` : null),
   tunnels: () => [...tunnels.tunnels.values()].map((t) => ({
     port: t.port, name: t.name || t.sub || null, enabled: t.enabled !== false, url: tunnels.urlFor(t.port),
-    target: t.site ? t.site.url : t.clone ? t.clone.url : `${t.targetHost}:${t.targetPort}`,
+    target: t.site ? t.site.url : t.clone ? t.clone.url : `${t.targetHost.includes(":") ? `[${t.targetHost}]` : t.targetHost}:${t.targetPort}`,
     health: tunnels.live.get(t.port)?.health || null,
   })),
   bell: { notify: (n) => notify("uptime", n), resolve: (key) => noticeResolve("uptime", key) },
