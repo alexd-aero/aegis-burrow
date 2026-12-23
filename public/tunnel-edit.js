@@ -2,6 +2,13 @@
 // everyone, deleting it, and the TCP/UDP form. tunnels.js lends the page's bits (X) and a
 // theme gets the same windows. While someone types, the gate is asked whether the address
 // is free and what answers at the target, so a mistake shows before Save and not after.
+// Their styles come along with this file: a theme can switch pages without a full load, and
+// then the page's own <link> to them is never read. Under the theme's layer, as on the page.
+if (typeof document !== "undefined" && !document.querySelector('link[href*="tunnel-edit.css"]')) {
+  const l = Object.assign(document.createElement("link"), { rel: "stylesheet", href: import.meta.url.replace("tunnel-edit.js", "tunnel-edit.css") });
+  const base = document.querySelector('link[rel="stylesheet"][href*="ui.css"]');
+  base ? base.after(l) : document.head.append(l);
+}
 const h = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const svg = (d, w = 1.8) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {

@@ -418,7 +418,7 @@ test("the agent as it's shipped (one file, 1.10): signed table, probe and stream
   writeFileSync(file, code);
   execFileSync(process.execPath, ["--check", file], { stdio: "pipe" });             // what the agent itself checks before it takes an update
   const shipped = await import(file);
-  assert.equal(shipped.VERSION, "1.10.0");
+  assert.equal(shipped.VERSION, "1.10.1");
   assert.ok(shipped.FEATURES.includes("l4"));
 
   const key = randomBytes(32), ctl = await freeTcp(), echo = await tcpEcho(), ue = await udpEcho();
@@ -428,10 +428,10 @@ test("the agent as it's shipped (one file, 1.10): signed table, probe and stream
   await sleep(100);
   // this machine's end: the link (no ssh here: the agent's control port is what the -L forward reaches)
   const link = new RelayLink({ dataDir: join(dir, "home"), log: () => {} });
-  link.state = { ...link.state, key: key.toString("base64url"), vps: { host: "203.0.113.7", port: 22 }, installed: { at: Date.now(), version: "1.10.0", mode: "caddy" } };
+  link.state = { ...link.state, key: key.toString("base64url"), vps: { host: "203.0.113.7", port: 22 }, installed: { at: Date.now(), version: "1.10.1", mode: "caddy" } };
   link.localCtl = ctl; link.link = { state: "up", since: Date.now(), error: null };
   link.agent = await link.control("GET", "/status");
-  assert.equal(link.agent.version, "1.10.0"); assert.ok(link.can("l4")); assert.equal(link.outdated(), null);
+  assert.equal(link.agent.version, "1.10.1"); assert.ok(link.can("l4")); assert.equal(link.outdated(), null);
   assert.deepEqual(link.agent.l4, { home: "waiting", listeners: 0 });
   // an agent before this one is sent this one
   assert.equal(new RelayLink({ dataDir: join(dir, "x"), log: () => {} }).outdated.call({ agent: { version: "1.8.0", features: ["update"] }, can: (f) => f === "update" }), "update");

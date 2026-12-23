@@ -5,10 +5,10 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, request } from "node:http";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { sign, verify, startAgent } from "../relay/agent.mjs";
-import { RelayLink } from "../burrow/relaylink.mjs";
+import { RelayLink, agentCode } from "../burrow/relaylink.mjs";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "relay-test-"));
 const listen = (srv) => new Promise((r) => srv.listen(0, "127.0.0.1", () => r(srv.address().port)));
@@ -62,6 +62,42 @@ test("the agent: signed to the gate with the visitor's address, foreign names an
     assert.equal(r.status, 502, "home not connected: a page saying so");
     assert.match(r.body, /home server isn't answering/);
   } finally { agent.close(); gate.close(); }
+});
+
+test("the agent as it's shipped carries a WebSocket, and a visitor who leaves early doesn't take it down", async () => {
+  const key = randomBytes(32), dir = tmp(), trace = [];
+  const gate = createServer((req, res) => res.end("ok"));
+  gate.on("upgrade", (req, socket) => {
+    trace.push(req.headers["x-aegis-relay-trace"]);
+    const ok = verify(key, req.headers["x-aegis-relay"], { host: req.headers.host, ip: req.headers["x-aegis-relay-ip"], method: req.method, url: req.url });
+    if (req.url === "/slow") return setTimeout(() => socket.destroy(), 300);
+    socket.write(`HTTP/1.1 ${ok ? "101 Switching Protocols" : "403 Forbidden"}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+    socket.pipe(socket);
+  });
+  const upstreamPort = await listen(gate), httpPort = await free();
+  // the one file the VPS gets, in a process of its own: a crash there is a crash here
+  writeFileSync(join(dir, "agent.mjs"), agentCode());
+  writeFileSync(join(dir, "run.mjs"), `import { startAgent } from "./agent.mjs"; startAgent(${JSON.stringify({ key: key.toString("base64url"), suffix: ".tunnel.example.com", upstreamPort, controlPort: await free(), httpPort,
+    mode: "caddy", certDir: join(dir, "certs"), caddySite: join(dir, "caddy", "aegis-relay.caddy"), replaces: join(dir, "old.caddy"), reload: false })});`);
+  const child = spawn(process.execPath, [join(dir, "run.mjs")], { stdio: "ignore" });
+  let gone = false; child.on("exit", () => { gone = true; });
+  const headers = { host: "radio.tunnel.example.com", "x-aegis-client": "203.0.113.9", connection: "Upgrade", upgrade: "websocket" };
+  try {
+    for (let i = 0; i < 50; i++) { if (await get(httpPort, "/", headers.host ? { host: headers.host, "x-aegis-client": "203.0.113.9" } : {}).catch(() => null)) break; await new Promise((r) => setTimeout(r, 100)); }
+    const said = await new Promise((res, rej) => {
+      const r = request({ host: "127.0.0.1", port: httpPort, path: "/live", headers });
+      r.on("upgrade", (x, sock) => { assert.equal(x.statusCode, 101); sock.on("data", (d) => { sock.destroy(); res(String(d)); }); sock.write("hello"); });
+      r.on("error", rej); r.end();
+    });
+    assert.equal(said, "hello", "both ways, through the agent");
+    assert.match(trace[0] || "", /^[0-9a-z-]{8,}$/i, "a WebSocket has a trace ID like any other visit");
+    const early = request({ host: "127.0.0.1", port: httpPort, path: "/slow", headers });
+    early.on("error", () => {}); early.end();
+    await new Promise((r) => setTimeout(r, 100)); early.destroy();
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(gone, false, "still running");
+    assert.equal((await get(httpPort, "/", { host: headers.host, "x-aegis-client": "203.0.113.9" })).body, "ok");
+  } finally { child.kill(); gate.closeAllConnections(); gate.close(); }
 });
 
 test("the agent's control: only your Aegis may hand it a certificate; Caddy gets its site", async () => {

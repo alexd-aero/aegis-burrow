@@ -103,7 +103,7 @@ import { L4Edge } from "./l4.mjs";
 // the pages a visitor may get, inlined the same way
 import { errorPage, pagePolicy, deviceName, isPhone, traceId, TRACE_RE, PAGE_JS, PAGE_CSS } from "./pages.mjs";
 
-export const VERSION = "1.10.0";
+export const VERSION = "1.10.1";
 export const FEATURES = ["zones", "update", "edge", "fleet", "standby", "clock", "ports", "manual", "l4", "trace"];
 export const STANDBY_LIMITS = { files: 2000, bytes: 50 * 1024 * 1024 };
 const SUFFIX_RE = /^(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\.[a-z]{2,63}$/;
@@ -409,7 +409,7 @@ export function startAgent(cfg, { log = (...a) => console.log(new Date().toISOSt
 
   // the name, with the port when it came in on one of the other ports (the listener's, not what Host says)
   const hostFrom = (req) => { const h = ours(req.headers.host); return h && req.aegisPort ? `${h}:${req.aegisPort}` : h; };
-  function onRequest(req, res) {
+  function visit(req, res) {
     if (req.url.startsWith("/__aegis_ask?") && cfg.mode === "caddy" && !req.aegisPort && !ours(req.headers.host)
         && /^(127\.|::1$)/.test(String(req.socket.remoteAddress || "").replace(/^::ffff:/, ""))) return answerAsk(req, res);
     const host = hostFrom(req), ip = visitor(req);
@@ -462,9 +462,17 @@ export function startAgent(cfg, { log = (...a) => console.log(new Date().toISOSt
     });
     req.pipe(up);
   }
-  function onUpgrade(req, socket, head) {
+  // One visit that goes wrong ends that visit, never the agent (which carries everybody's).
+  const guarded = (fn, end) => (req, sock, head) => {
+    try { fn(req, sock, head); } catch (e) { stats.crashes = (stats.crashes || 0) + 1; log("a visit went wrong:", e.stack || e.message); end(sock); }
+  };
+  const onRequest = guarded(visit, (res) => { if (!res.headersSent) { res.writeHead(500, { "Content-Type": "text/plain" }); res.end("Something went wrong here. Try again.\n"); } else res.destroy(); });
+  const onUpgrade = guarded(upgrade, (socket) => socket.destroy());
+  function upgrade(req, socket, head) {
+    socket.on("error", () => socket.destroy());                        // a visitor who leaves before home has answered
     const host = hostFrom(req), ip = visitor(req);
     if (!host || !ip) { stats.refused++; return socket.end("HTTP/1.1 421 Misdirected Request\r\n\r\n"); }
+    req.aegisTrace = traceId(randomBytes(8));
     if (edgeStop(req, host, ip)) return socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
     stats.ws++;
     const up = httpRequest({ host: "127.0.0.1", port: cfg.upstreamPort, method: req.method, path: req.url, headers: upstreamHeaders(req, host, ip) });
