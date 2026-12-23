@@ -1,0 +1,47 @@
+/* Visitors and requests on a tunnel's page (public/tunnel-traffic.js): two lists of the same height
+   that scroll by themselves, quiet until something is wrong. In the page's own colours, so a theme's too. */
+.tr { display: grid; grid-template-columns: minmax(340px, 1fr) minmax(0, 1.5fr); gap: 14px; margin-bottom: 14px; }
+.tr-c.panel { display: flex; flex-direction: column; height: min(620px, 78vh); padding: 0; overflow: hidden; container: trc / inline-size; }
+.tr-c > header { display: flex; align-items: center; gap: 10px; min-height: 66px; padding: 12px 16px 12px 20px; border-bottom: 1px solid var(--line); }
+.tr-c > header > div:first-child { flex: 1; min-width: 0; } .tr-c > header :is(h3, p) { margin: 0; } .tr-c > header h3 { font-size: 15px; font-weight: 600; } .tr-c > header p { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tr-list { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.tr-none { margin: 0; padding: 48px 20px; text-align: center; color: var(--muted); }
+.tr svg { width: 16px; height: 16px; flex: none; }
+
+/* a visitor */
+.tr-v + .tr-v { border-top: 1px solid var(--line); }
+.tr-vb { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 62px; padding: 9px 14px 9px 20px; border: 0; background: transparent; text-align: left; transition: background .15s; }
+button.tr-vb { cursor: pointer; } button.tr-vb:hover { background: rgba(255,255,255,.03); } .tr-v.on { background: rgba(255,255,255,.035); }
+.tr-vb:focus-visible { outline: 2px solid var(--line-hi); outline-offset: -3px; border-radius: 12px; }
+.tr-flag { position: relative; display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--raise); font-size: 17px; line-height: 1; color: var(--muted); }
+.tr-flag > i { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--card-2); background: var(--ok); }
+.tr-id { flex: 1; min-width: 0; } .tr-id b, .tr-id small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-id b { font: 500 13px/1.45 var(--mono); } .tr-id small, .tr-n small { font-size: 12px; color: var(--muted); }
+.tr-badge { flex: none; max-width: 38%; overflow: hidden; } .tr-badge:empty { display: none; } .tr-badge .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-n { flex: none; min-width: 58px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; } .tr-n b, .tr-n small { display: block; } .tr-n b { font-size: 13.5px; font-weight: 600; line-height: 1.4; }
+.tr-vb > svg { color: var(--faint); transition: transform .2s cubic-bezier(.22,1,.36,1); } .tr-v.on .tr-vb > svg { transform: rotate(90deg); }
+.tr-v.off .tr-id b { color: var(--muted); }
+.tr-more { padding: 0 20px 16px 66px; } .tr-more p { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); } .tr-more .intel { margin-bottom: 10px; padding: 0; } .tr-more .kv-row { padding: 7px 0; font-size: 12.5px; gap: 4px 12px; } .tr-more .kv-row > span:first-child { width: 96px; min-width: 96px; } .tr-more .kv-row > span:last-child { flex: 1; min-width: 0; }
+.tr-more .tr-bad { color: var(--err); } .tr-do { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* requests */
+.tr-seg button { padding: 5px 11px; font-size: 12.5px; white-space: nowrap; } .tr-seg span { margin-left: 3px; font-variant-numeric: tabular-nums; opacity: .7; }
+.tr-find { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.tr-find input { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; } .tr-find input::placeholder { color: var(--muted); } .tr-find input::-webkit-search-cancel-button { filter: grayscale(1) invert(.6); }
+.tr-find:focus-within { box-shadow: 0 1px 0 var(--line-hi); }
+.tr-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 46%; padding: 0 8px 0 11px; border: 1px solid var(--line-2); border-radius: 99px; background: var(--raise); font: 500 12px var(--mono); cursor: pointer; white-space: nowrap; overflow: hidden; } .tr-chip svg { width: 13px; height: 13px; color: var(--muted); } .tr-chip:hover svg { color: var(--text); }
+.tr-r { display: grid; grid-template-columns: 44px minmax(0, 1fr) 62px 66px 150px 88px; align-items: center; gap: 12px; min-height: 40px; padding: 4px 20px; font-size: 12.5px; }
+.tr-r + .tr-r { border-top: 1px solid var(--line); } .tr-r:hover { background: rgba(255,255,255,.025); }
+.tr .tr-s { font: 500 12.5px var(--mono); color: var(--muted); } .tr .tr-s.s4 { color: var(--warn); } .tr .tr-s.s5 { color: var(--err); }
+.tr-p { display: flex; align-items: center; gap: 8px; min-width: 0; font: 13px var(--mono); } .tr-p bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tr-p i { font-style: normal; color: var(--muted); }
+.tr-p em, .tr-p u { flex: none; padding: 1px 6px; border-radius: 6px; background: var(--raise); font: 500 11px var(--mono); text-decoration: none; color: var(--muted); } .tr-p em { color: var(--text); }
+.tr-m, .tr-b, .tr-r time { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; } .tr-m.slow { color: var(--warn); }
+.tr-w { min-width: 0; padding: 3px 6px; margin: 0 -6px 0 8px; border: 0; border-radius: 7px; background: transparent; text-align: left; color: var(--muted); font: 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; } .tr-w:hover { color: var(--text); background: var(--raise); }
+@container trc (max-width: 700px) { .tr-r { grid-template-columns: 40px minmax(0, 1fr) 58px 34px 84px; } .tr-r .tr-w { margin: 0 -6px 0 0; } .tr-b, .tr-w span { display: none; } }
+@media (max-width: 1080px) { .tr { grid-template-columns: minmax(0, 1fr); } .tr-c.panel { height: auto; } .tr-list { max-height: 460px; } }
+@container trc (max-width: 480px) {
+  .tr-c > header { flex-wrap: wrap; padding-left: 16px; } .tr-r { grid-template-columns: 34px minmax(0, 1fr) auto; gap: 1px 10px; padding: 9px 16px; } .tr-r .tr-w { display: none; } .tr-r .tr-m { grid-column: 3; } .tr-r time { grid-column: 2 / 4; grid-row: 2; text-align: left; font-size: 12px; }
+  .tr-vb { padding-left: 16px; padding-right: 10px; gap: 10px; } .tr-more { padding: 0 16px 16px; } .tr-find { padding: 0 16px; } .tr-badge { max-width: 30%; }
+}
+@media (pointer: coarse) { .tr-find input { font-size: 16px; } .tr-do .btn.sm { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) { .tr-vb > svg { transition: none; } }

@@ -6,6 +6,7 @@ import { loadExt, applyExt } from "./core/ext.js";
 import { distroLogo, distroLabel } from "./distros.js";
 import * as FLEET from "./fleet.js";
 import { tunnelWindows } from "./tunnel-edit.js";
+import { traffic } from "./tunnel-traffic.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 let app = $("#app");                 // a theme's router puts a new one in when Burrow comes back (P.mount)
@@ -196,7 +197,7 @@ function card0(t) {
     <div class="t-nums">
       <div><b>${fmtN(t.reqPerMin)}</b><span>req/min</span></div>
       <div><b>${fmtN(t.active)}</b><span>active</span></div>
-      <div><b>${fmtN(t.online)}<span class="faint">/${fmtN(t.clients)}</span></b><span>clients</span></div>
+      <div><b>${fmtN(t.online)}<span class="faint">/${fmtN(t.clients)}</span></b><span>visitors</span></div>
       <div><b>${fmtB(t.totals.bytesOut)}</b><span>served</span></div>
     </div>
   </article>`;
@@ -284,7 +285,7 @@ function renderList0() {
     <div class="stats">
       <div class="card stat"><b>${on}<span class="faint">/${L.length}</span></b><span>${cut ? '<i class="dot err"></i> live here, not reachable' : "tunnels live"}</span></div>
       <div class="card stat"><b>${fmtN(sum((t) => t.reqPerMin))}</b><span>requests / min</span><div class="sub">${fmtN(sum((t) => t.totals.requests))} total</div></div>
-      <div class="card stat"><b>${fmtN(sum((t) => t.online))}</b><span>clients online</span><div class="sub">${fmtN(sum((t) => t.active))} open connections</div></div>
+      <div class="card stat"><b>${fmtN(sum((t) => t.online))}</b><span>visitors here</span><div class="sub">${fmtN(sum((t) => t.active))} open connections</div></div>
       <div class="card stat"><b>${fmtB(sum((t) => t.totals.bytesOut))}</b><span>served</span><div class="sub">${fmtB(sum((t) => t.totals.bytesIn))} received</div></div>
     </div>
     ${cut ? reachCard(cut) : ""}
@@ -954,7 +955,7 @@ function renderDetail0() {
   const errPct = d.totals.requests ? (d.totals.errors / d.totals.requests) * 100 : 0;
   const lastSec = d.seconds.slice(-10).reduce((a, s) => a + s.req, 0) / 10;
   const blocked = new Set(d.blocked || []);
-  app.innerHTML = `
+  TR.keep(() => { app.innerHTML = `
     <button class="back" data-act="home">${ICON.back} All tunnels</button>
     <section class="card lit d-head">
       ${fav(d, true)}
@@ -987,7 +988,7 @@ function renderDetail0() {
       <div class="card stat"><b>${fmtN(d.totals.requests)}</b><span>requests</span><div class="sub">since ${d.first ? ago(d.first) : "–"}</div></div>
       <div class="card stat"><b>${lastSec.toFixed(1)}</b><span>req / s now</span><div class="sub">${fmtN(d.reqPerMin)} / min</div></div>
       <div class="card stat"><b>${fmtN(d.active)}</b><span>open connections</span><div class="sub">${d.wsActive} websocket${d.wsActive === 1 ? "" : "s"}</div></div>
-      <div class="card stat"><b>${fmtN(d.online)}<span class="faint">/${fmtN(d.clients)}</span></b><span>clients online</span><div class="sub">${blocked.size} blocked</div></div>
+      <div class="card stat"><b>${fmtN(d.online)}<span class="faint">/${fmtN(d.clients)}</span></b><span>visitors here</span><div class="sub">${blocked.size} blocked</div></div>
       <div class="card stat"><b>${fmtB(d.totals.bytesOut)}</b><span>served</span><div class="sub">${fmtB(d.totals.bytesIn)} in</div></div>
       <div class="card stat"><b>${fmtMs(d.latency.p50)}</b><span>median latency</span><div class="sub">p95 ${fmtMs(d.latency.p95)} · ${errPct.toFixed(1)}% err</div></div>
     </div>
@@ -1030,30 +1031,7 @@ function renderDetail0() {
 
     ${fbPanel(d)}
 
-    <section class="card panel" style="margin-bottom:14px"><div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Clients <span class="faint">${fmtN(d.clients)} seen</span></h3>${d.clientList.length ? `<button class="btn sm" data-act="scan-clients" ${S.scanning ? "disabled" : ""}>${S.scanning ? '<i class="spin"></i> Checking every IP…' : "Scan all"}</button>` : ""}</div>
-      ${d.clientList.length ? `<div class="scroll"><table>
-        <thead><tr><th></th><th>Client</th><th>Browser</th><th>Requests</th><th>Served</th><th>Open</th><th>First seen</th><th>Last seen</th><th></th></tr></thead>
-        <tbody>${d.clientList.map((c) => `<tr>
-          <td><i class="dot ${c.active ? "ok" : Date.now() - c.last < 120000 ? "warn" : "idle"}"></i></td>
-          <td class="mono">${flag(c.country)} ${h(c.ip)}${c.country ? ` <span class="faint">${h(c.country)}</span>` : ""}${shieldBadge(c.shield)}${intelBadge(c.ip)}</td>
-          <td>${h(c.agent || "–")}</td><td class="mono">${fmtN(c.requests)}</td><td class="mono">${fmtB(c.bytesOut)}</td>
-          <td class="mono">${c.active || ""}</td><td class="faint">${ago(c.first)}</td><td>${ago(c.last)}</td>
-          <td style="text-align:right">${S.intel[c.ip] ? "" : `<button class="btn sm ghost" data-act="check-ip" data-ip="${h(c.ip)}">Check</button>`}${c.active ? `<button class="btn sm ghost" data-act="kick" data-ip="${h(c.ip)}">Kick</button>` : ""}
-            ${blocked.has(c.ip) ? `<button class="btn sm" data-act="unblock" data-ip="${h(c.ip)}">Unblock</button>` : `<button class="btn sm ghost danger" data-act="block" data-ip="${h(c.ip)}" title="Block on this tunnel only">Block</button>`}
-            ${c.shield ? c.shield.banned ? `<button class="btn sm" data-act="sh-unban" data-ip="${h(c.ip)}" title="${h(c.shield.banned.reason)}">Unban</button>` : `<button class="btn sm ghost danger" data-act="sh-ban" data-ip="${h(c.ip)}" title="Ban from every tunnel and the dashboard">Ban</button>` : ""}</td>
-        </tr>${S.intelOpen === c.ip ? `<tr class="intel-row"><td></td><td colspan="8">${intelDetails(c.ip)}</td></tr>` : ""}`).join("")}</tbody></table></div>` : '<p class="muted" style="margin:0">Nobody has used this tunnel yet.</p>'}
-      ${[...blocked].filter((ip) => !d.clientList.some((c) => c.ip === ip)).map((ip) => `<div class="row" style="margin-top:10px"><span class="pill err">blocked</span><span class="mono">${h(ip)}</span><button class="btn sm" data-act="unblock" data-ip="${h(ip)}">Unblock</button></div>`).join("")}
-    </section>
-
-    <section class="card panel"><h3>Recent requests <span class="faint">newest first</span></h3>
-      ${d.recent.length ? `<div class="scroll"><table>
-        <thead><tr><th>Time</th><th>Method</th><th>Path</th><th>Status</th><th>Time</th><th>Size</th><th>Client</th></tr></thead>
-        <tbody>${d.recent.map((r) => `<tr>
-          <td class="faint mono">${clock(r.t)}</td><td class="mono">${h(r.method)}</td><td class="mono path" title="${h(r.path)}">${h(r.path)}</td>
-          <td class="mono s${String(r.status || 5)[0]}">${r.status || h(r.error || "–")}</td><td class="mono">${fmtMs(r.ms)}</td>
-          <td class="mono">${fmtB(r.bytes)}</td><td class="mono">${flag(r.country)} ${h(r.ip)}</td></tr>`).join("")}</tbody></table></div>`
-        : '<p class="muted" style="margin:0">No requests yet. Open the link to see them arrive here live.</p>'}
-    </section>`;
+    ${TR.html(d)}`; });
 }
 
 // ---- an IP's reputation (burrow/ipintel.mjs) ----
@@ -1063,6 +1041,9 @@ function intelBadge(ip) {
   if (!r) return "";
   if (r.loading) return ' <span class="pill"><i class="spin"></i> checking</span>';
   if (r.error) return ` <span class="pill err" title="${h(r.error)}">check failed</span>`;
+  // nothing found because nobody answered isn't "clean"
+  const src = r.sources || {}, silent = Object.values(src).filter((x) => x?.error).length;
+  if (r.verdict.level === "clean" && !r.private && silent >= 2) return ` <button type="button" class="pill" data-act="intel-open" data-ip="${h(ip)}" title="${silent} of the lists didn't answer">not sure</button>`;
   const [cls, label] = LEVEL[r.verdict.level] || LEVEL.notice;
   return ` <button type="button" class="pill ${cls}" data-act="intel-open" data-ip="${h(ip)}" title="${h(r.verdict.why.join(" · ") || "nothing on record")}">${label}${r.verdict.why.length ? ` · ${h(r.verdict.why[0])}` : ""}</button>`;
 }
@@ -1576,6 +1557,7 @@ function renderL40() {
 }
 // ------------------------------------------------------------------ making and changing a tunnel (tunnel-edit.js)
 const W = tunnelWindows({ S, api, seal, toast: (...a) => toast(...a), openModal, closeModal, go, refresh, patch: (...a) => patch(...a), displayName, zoneName, wildNaming, pagesOn, ago, fmtMs, loadL4, L4 });
+const TR = traffic({ S, P, h, fmtN, fmtB, fmtMs, ago, clock, flag, shieldBadge, intelBadge, intelDetails, render });
 const l4Form = (t) => W.rawForm(t || null), tunnelWizard = () => W.create();
 // tunnelForm(tunnel), or for a new one tunnelForm(null, {port, targetHost, name}, {site | mode: "clone"})
 function tunnelForm(edit, preset, opts = {}) {
@@ -1893,7 +1875,7 @@ const K = { V, S, hooks, P, get app() { return app; }, $, h, api, go, render, dr
             downCards, loadDown, reachCard, pagesOn, isSite, panelCtx, wirePanels, loadPanels, siteRow, pagesCard, integCard, deskLinks, deskCard,
             addonHero, addonSteps, bridgePanel, adCard, foundRow, renderList0, card0, subtabs0, renderDetail0, renderInteg0, renderAddons0,
             renderAddon0, renderShield0, renderExt0, paint0, render0, transition0, spark0, bars0, lines0, toast0, tunnelForm, passwordForm,
-            confirmDelete, tunnelWizard, renderL40, renderL4, loadL4, L4, l4Form, renderUptime0, renderUptime, loadUptime, upBadge, upRow, UP, fbPanel, intelBadge, shieldBadge, bulwark, zoneName, defaultLabel, previewText, accessSeg, pwFields, wildNaming, patternHtml,
+            confirmDelete, tunnelWizard, renderL40, renderL4, loadL4, L4, l4Form, renderUptime0, renderUptime, loadUptime, upBadge, upRow, UP, fbPanel, intelBadge, shieldBadge, bulwark, trafficHtml: (d) => TR.html(d), zoneName, defaultLabel, previewText, accessSeg, pwFields, wildNaming, patternHtml,
             AU, addonUpdCard, addonUpdClick, rootRun, rootChip, FLEET, distroLogo, distroLabel, chrome };
 applyExt("tunnels", await loadExt("tunnels"), K);
 
