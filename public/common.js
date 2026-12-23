@@ -25,6 +25,13 @@ export async function api(path, opts = {}) {
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
 }
+// Passwords leave the browser sealed (client/login-entry.js). A page that got here
+// without the script (a theme swapping pages in place) fetches it now.
+export async function seal(what) {
+  if (!window.AegisSeal) { try { await import("/__gate/login.js"); } catch { /* said below */ } }
+  if (!window.AegisSeal) throw new Error("Couldn't load the part that locks your password. Check your connection and try again.");
+  return window.AegisSeal(what);
+}
 export const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
 
 export function toast(msg) {

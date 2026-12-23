@@ -20,8 +20,19 @@ const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/
 const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
 const key = (ss, id, label) => hkdf(sha384, ss, enc.encode(id), enc.encode(label), 32);
 
+// A request to the gate -> its JSON, or throws {code, message, left, retryIn}: UNREACHABLE
+// (nothing came back), or whatever the gate or the relay in front of it said
+async function ask(url, body) {
+  let r;
+  try { r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: body ? JSON.stringify(body) : undefined }); }
+  catch { throw Object.assign(new Error("Nothing came back."), { code: navigator.onLine === false ? "OFFLINE" : "UNREACHABLE" }); }
+  const j = await r.json().catch(() => null);
+  if (r.ok && j) return j;
+  throw Object.assign(new Error(j?.error || `The server answered with an error (${r.status}).`), { ...j, code: j?.code || (r.status >= 500 ? "SERVER" : "REFUSED"), status: r.status });
+}
+
 async function seal(fields) {
-  const ch = await (await fetch("/__gate/challenge", { method: "POST" })).json();
+  const ch = await ask("/__gate/challenge");
   const { cipherText, sharedSecret } = ml_kem768_x25519.encapsulate(unb64u(ch.pk));
   const kInner = key(sharedSecret, ch.id, "aegis/v1/inner");
   const kOuter = key(sharedSecret, ch.id, "aegis/v1/outer");
@@ -39,26 +50,76 @@ async function seal(fields) {
 // The settings page reuses the same sealing for a password change.
 window.AegisSeal = seal;
 
-const form = document.getElementById("f");
+// (only on the three pages of ours: the dashboard loads this file for the sealing alone)
+const MODE = document.body?.dataset.mode;
+const form = MODE && document.getElementById("f");
 if (form) wire();
 
 function wire() {
-  const msg = document.getElementById("msg");
-  const btn = document.getElementById("go");
-  const pw = document.getElementById("password");
-  const pw2 = document.getElementById("password2");
-  const peek = document.getElementById("peek");
-  const caps = document.getElementById("caps");
-  const setup = document.body.dataset.mode === "setup";
-  const unlock = document.body.dataset.mode === "unlock";      // a tunnel's own password: no username
+  const $ = (id) => document.getElementById(id);
+  const msg = $("msg"), btn = $("go"), pw = $("password"), pw2 = $("password2"), user = $("username"), peek = $("peek"), caps = $("caps"), label = btn.querySelector(".label");
+  const setup = MODE === "setup", unlock = MODE === "unlock";      // unlock: a tunnel's own password, no username
+  const name = document.querySelector("#s-gate b").textContent, NAME = "aegis-name";
+  const rest = (ms) => new Promise((r) => setTimeout(r, ms));
+  let timer = null;
 
-  function setState(state, text = "") {
-    // restart the shake animation on repeated errors
-    if (state === "err") { document.body.dataset.state = "idle"; void document.body.offsetWidth; }
+  // ---- the way in, on the right: a step is off, now, on or bad
+  const steps = ["you", "seal", "gate", "dest"].map((id) => $("s-" + id));
+  const first = steps.map((s) => s.querySelector("span").textContent);
+  const step = (i, state, sub) => {
+    steps[i].className = "s" + (state ? " " + state : "");
+    if (i && state) steps[i - 1].classList.toggle("through", state === "on");
+    steps[i].querySelector("span").textContent = sub || first[i];
+  };
+  const reset = () => { for (const i of [1, 2, 3]) step(i, ""); for (const s of steps) s.classList.remove("through"); };
+  first[0] = device(navigator.userAgent);
+  step(0, "on");
+
+  // ---- what went wrong: a title and what to do now
+  const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.6v5.2M12 16.3h.01"/></svg>';
+  function say(state, title = "", text = "", fields = []) {
+    if (state === "err") { document.body.dataset.state = "idle"; void document.body.offsetWidth; }     // the nudge, again
     document.body.dataset.state = state;
-    msg.textContent = text;
+    msg.textContent = "";
+    for (const f of [user, pw, pw2]) if (f) f.setAttribute("aria-invalid", String(fields.includes(f)));
+    if (!title) return;
+    msg.innerHTML = ICON + "<b></b>" + (text ? "<span></span>" : "");
+    msg.querySelector("b").textContent = title;
+    if (text) msg.querySelector("span").textContent = text;
+  }
+  const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  function wait(seconds) {
+    clearInterval(timer);
+    const end = Date.now() + seconds * 1000;
+    say("wait", "Too many wrong tries", " ");
+    btn.disabled = true;
+    const tick = () => {
+      const s = Math.ceil((end - Date.now()) / 1000);
+      if (s > 0) { msg.querySelector("span").textContent = `You can try again in ${clock(s)}. Other people aren't affected.`; return; }
+      clearInterval(timer); btn.disabled = false; reset(); say("idle"); pw.focus();
+    };
+    tick(); timer = setInterval(tick, 1000);
+  }
+  function failed(e) {
+    btn.disabled = false;
+    const left = Number(e.left), pause = e.minutes ? `${e.minutes} minute` : "short";
+    switch (e.code) {
+      case "WRONG":
+        step(2, "bad", "Didn't match");
+        say("err", unlock ? "Wrong password" : "Wrong username or password",
+          left > 1 ? `${left} tries left before a ${pause} break.` : left === 1 ? `One try left before a ${pause} break.` : "", unlock ? [pw] : [user, pw]);
+        return pw.select();
+      case "LOCKED": step(2, "bad", "Taking a break"); return wait(Math.max(1, Number(e.retryIn) || 900));
+      case "OFFLINE": step(0, "bad", "No connection"); return say("err", "Your device is offline", "Nothing was sent. Connect to the internet and try again.");
+      case "UNREACHABLE": step(2, "bad", "Not answering"); return say("err", `${name} isn't answering`, "The connection broke off. Wait a moment and try again.");
+      case "HOME-OFFLINE": case "HOME-NOT-ANSWERING": case "HOME-SLOW": case "SERVER":
+        step(2, "bad", "Not answering"); return say("err", `${name} isn't answering`, `${e.message} Try again in a minute.`);
+      case "SEAL": step(1, "bad", "Expired"); return say("err", "The seal expired", "Reload the page and try again. If it keeps happening, something between you and the server changes what's sent.");
+      default: step(2, "bad", "Turned away"); return say("err", setup ? "That didn't work" : "Not let in", e.message);
+    }
   }
 
+  // ---- the password box
   peek.addEventListener("click", () => {
     const show = pw.type === "password";
     pw.type = show ? "text" : "password";
@@ -67,41 +128,62 @@ function wire() {
     peek.setAttribute("aria-label", show ? "Hide password" : "Show password");
     pw.focus();
   });
-
-  for (const ev of ["keydown", "keyup"]) {
-    pw.addEventListener(ev, (e) => caps.classList.toggle("show", !!e.getModifierState?.("CapsLock")));
-  }
+  for (const ev of ["keydown", "keyup"]) pw.addEventListener(ev, (e) => caps.classList.toggle("show", !!e.getModifierState?.("CapsLock")));
   pw.addEventListener("blur", () => caps.classList.remove("show"));
 
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const username = unlock ? "" : form.username.value.trim();
-    if (unlock && !pw.value) return setState("err", "Enter the password.");
-    if (!unlock && (!username || !pw.value)) return setState("err", "Enter a username and a password.");
+  // ---- signed in here before: the name is there already (kept in this browser only, never the password)
+  const store = (v) => { try { v ? localStorage.setItem(NAME, v) : localStorage.removeItem(NAME); } catch { /* private window */ } };
+  if (MODE === "login") {
+    let known = ""; try { known = localStorage.getItem(NAME) || ""; } catch { /* private window */ }
+    if (/^[A-Za-z0-9._@-]{2,64}$/.test(known)) {
+      user.value = known; $("uf").hidden = true; $("who").hidden = false;
+      $("who").querySelector("i").textContent = known[0]; $("who").querySelector("b").textContent = known;
+      if (!document.body.hasAttribute("data-sso-only")) pw.focus();
+    }
+    $("notme").addEventListener("click", () => { store(""); user.value = ""; $("uf").hidden = false; $("who").hidden = true; say("idle"); user.focus(); });
+  }
+
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (btn.disabled) return;
+    const username = unlock ? "" : user.value.trim();
+    if (!unlock && !username) { say("err", "Type your username", "", [user]); return user.focus(); }
+    if (!pw.value) { say("err", "Type the password", "", [pw]); return pw.focus(); }
     if (setup) {
-      if (!/^[A-Za-z0-9._@-]{2,64}$/.test(username)) return setState("err", "Username: 2-64 letters, digits, . _ @ -");
-      if (pw.value.length < 10) return setState("err", "Use at least 10 characters.");
-      if (pw.value !== pw2.value) return setState("err", "The two passwords differ.");
+      if (!/^[A-Za-z0-9._@-]{2,64}$/.test(username)) return say("err", "That username won't work", "2 to 64 letters or digits; . _ @ and - are fine too.", [user]);
+      if (pw.value.length < 10) return say("err", "Make it longer", `At least 10 characters; that's ${pw.value.length}.`, [pw]);
+      if (pw.value !== pw2.value) return say("err", "The two passwords differ", "Type the same one twice.", [pw2]);
     }
     btn.disabled = true;
-    setState("busy", "Negotiating post-quantum channel…");
+    reset(); say("busy");
+    const q = new URLSearchParams(location.search);
+    const fields = setup ? { username, password: pw.value, token: q.get("t") || "" } : { ...(unlock ? {} : { username }), password: pw.value, next: q.get("next") || "" };
     try {
-      const q = new URLSearchParams(location.search);
-      const fields = setup ? { username, password: pw.value, token: q.get("t") || "" }
-                   : unlock ? { password: pw.value, next: q.get("next") || "" }
-                           : { username, password: pw.value, next: q.get("next") || "" };
-      const sealed = await seal(fields);
-      msg.textContent = setup ? "Saving…" : "Verifying…";
-      const r = await fetch(setup ? "/__gate/setup" : unlock ? "/__gate/unlock" : "/__gate/auth", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sealed),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (r.ok) { setState("ok", setup ? "You're in." : unlock ? "Unlocked." : "Access granted."); setTimeout(() => location.replace(j.next || "/"), 450); return; }
-      setState("err", j.error || "Access denied.");
-      pw.select();
-    } catch (err) {
-      setState("err", "Handshake failed: " + err.message);
-    }
-    btn.disabled = false;
+      let j;
+      for (let go = 0; ; go++) {
+        step(1, "now", "Getting a one-time key");
+        const [sealed] = await Promise.all([seal(fields), rest(180)]);
+        step(1, "on", "ML-KEM-768 + X25519, AES-256 ×2");
+        step(2, "now", setup ? "Saving" : "Checking");
+        try { [j] = await Promise.all([ask(setup ? "/__gate/setup" : unlock ? "/__gate/unlock" : "/__gate/auth", sealed), rest(180)]); break; }
+        catch (e) { if (e.code !== "SEAL" || go) throw e; }            // its key was gone (the gate restarted, or a slow line): a fresh one, once
+      }
+      step(2, "on", setup ? "Saved" : "It's you"); step(3, "on", "Opening");
+      if (MODE === "login") store(username);
+      document.body.dataset.state = "ok"; label.textContent = setup ? "Done" : "Welcome back";
+      if (unlock) label.textContent = "Opening";
+      setTimeout(() => location.replace(j.next || "/"), 480);
+    } catch (e) { failed(e.code ? e : Object.assign(e, { code: "REFUSED" })); }
   });
+
+  // back from the page behind it (the browser kept this one as it was)
+  addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+}
+
+function device(ua) {
+  const b = /SamsungBrowser/.test(ua) ? "Samsung Internet" : /Edg[A-Za-z]*\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox|FxiOS/.test(ua) ? "Firefox"
+    : /Chrome|CriOS/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "";
+  const s = /Android/.test(ua) ? "Android" : /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Windows/.test(ua) ? "Windows" : /CrOS/.test(ua) ? "ChromeOS"
+    : /Mac OS X|Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
+  return b && s ? `${b} on ${s}` : b || s || "Ready";
 }

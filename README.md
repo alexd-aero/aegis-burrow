@@ -183,8 +183,16 @@ Everything else lives in **Settings**:
 | **Domain** | Link a domain through Cloudflare with the subdomain you pick, **change that name later**, or unlink it. **Other domains** beside it, each with **subdomains** of its own: a wildcard one (`*.apps.other.net`, every tunnel at `NAME.apps.other.net`, through your VPS) or one tunnel's (`blog.other.net`). The gear by each domain in the dashboards menu (home page, top right) opens its settings |
 | **Termix** | Install, open, remove (its data volume is kept) |
 | **Login** | Your username and password |
+| **Activity** | Every sign-in and failed one, and a search for **trace IDs** |
 | **Connected apps** | Apps that plugged in |
 | **Advanced** *(folded away at the bottom)* | **Where apps live**: serve Termix or Selkies Forge under a path of the dashboard, like `/__gate/termix`, instead of at the root (Termix) or its own address (the Forge) |
+
+### Error pages and trace IDs
+
+When a site can't open, visitors see where it stopped (their device, the relay, the gate or the app), since when, and
+a **trace ID** like `K7M2-9XQ4-TDHW`. Addresses and ports of yours are never in it; signed in, you also see the cause
+and what to do. Someone sends you their ID: look it up at `/__gate/trace`, or run `aegis trace K7M2-9XQ4-TDHW`. Your
+VPS keeps the ones that never got home, and apps get the ID too, in the `X-Aegis-Trace` header.
 
 **Search all settings**: the button at the top of Settings, or <kbd>/</kbd> or <kbd>Ctrl</kbd>+<kbd>K</kbd>, finds any setting by the words you'd use for it (`password`, `subdomain`, `auto-update`, `path`…) and takes you there.
 

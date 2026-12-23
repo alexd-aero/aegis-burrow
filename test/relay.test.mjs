@@ -60,7 +60,7 @@ test("the agent: signed to the gate with the visitor's address, foreign names an
     gate.close();
     r = await get(hp, "/", { host: "radio.tunnel.example.com", "x-aegis-client": "203.0.113.9" });
     assert.equal(r.status, 502, "home not connected: a page saying so");
-    assert.match(r.body, /home end isn't connected/);
+    assert.match(r.body, /home server isn't answering/);
   } finally { agent.close(); gate.close(); }
 });
 

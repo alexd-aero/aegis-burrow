@@ -1,6 +1,6 @@
 // Tunnel manager UI. No inline handlers (strict CSP): everything is wired
 // through data-act attributes and one delegated listener.
-import { chrome, AU, addonUpdCard, addonUpdClick, rootRun, rootChip } from "./common.js";
+import { seal, chrome, AU, addonUpdCard, addonUpdClick, rootRun, rootChip } from "./common.js";
 import { page } from "./core/pages.js";
 import { loadExt, applyExt } from "./core/ext.js";
 import { distroLogo, distroLabel } from "./distros.js";
@@ -1374,8 +1374,7 @@ async function sealedPw(m, needed) {
   if (!pw && !needed) return {};
   if (!pw) throw new Error("Type a password.");
   if (pw !== pw2) throw new Error("The two passwords differ.");
-  if (!window.AegisSeal) throw new Error("The sealing script didn't load. Reload the page.");
-  return { sealedPassword: await window.AegisSeal({ password: pw }) };
+  return { sealedPassword: await seal({ password: pw }) };
 }
 // what people paste -> what Burrow will serve (the server has the last word)
 function siteGuess(v) {
@@ -1913,8 +1912,7 @@ async function tunnelForm(edit, preset, opts = {}) {
         let body = { name: m.querySelector("#fName").value.trim(), access: st.access, sub, ...pw };
         if (domEl && (!edit || domEl.value !== (t.home || ""))) body.domain = domEl.value;
         if (srcPw) {
-          if (!window.AegisSeal) throw new Error("The sealing script didn't load. Reload the page.");
-          body.sealedSourcePassword = await window.AegisSeal({ password: srcPw });
+          body.sealedSourcePassword = await seal({ password: srcPw });
         }
         if (st.mode === "site") body.site = siteEl.value.trim();
         else if (st.mode === "clone") { if (!edit) body.clone = cloneEl.value.trim(); }

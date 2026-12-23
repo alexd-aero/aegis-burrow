@@ -202,7 +202,7 @@ test("a message page, and the preview link that shows the stand-in while home is
     assert.match(r.body, /Back &lt;soon&gt;/, "escaped");
     assert.match(r.body, /The display is updating\./);
     assert.match(r.body, /http-equiv="refresh" content="30"/);
-    assert.match(r.body, /prefers-color-scheme:dark/);
+    assert.match(r.body, /prefers-color-scheme/);
     assert.equal((await A.visit(`/?__aegis_standby=${encodeURIComponent(previewToken(randomBytes(32), HOST))}`)).status, 403, "a token of another key");
     assert.equal((await A.visit(`/?__aegis_standby=${encodeURIComponent(previewToken(A.key, HOST, 600e3, Date.now() - 700e3))}`)).status, 403, "an expired one");
   } finally { await A.close(); }

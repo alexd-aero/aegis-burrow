@@ -4,7 +4,7 @@
 // it is a big install, and only goes on when someone asks for it. Bulwark is
 // recommended (ticked): it guards every request from the first minute. A domain
 // (Cloudflare, with the subdomain you pick) can be linked here too.
-import { $, h, api, post, toast } from "./common.js";
+import { $, h, api, seal, post, toast } from "./common.js";
 
 const app = $("#app");
 const S = { pick: { forge: false, termix: true, burrow: true, bulwark: true }, status: null, poll: null,
@@ -231,9 +231,8 @@ document.addEventListener("click", async (e) => {
   }
   go.disabled = true; go.innerHTML = '<i class="spin"></i> Starting…';
   try {
-    if (!window.AegisSeal) throw new Error("The sealing code did not load. Reload the page.");
     // the Termix password travels sealed, like the gate's own login
-    await api("/__gate/api/pack", { method: "POST", body: JSON.stringify(await window.AegisSeal(choice)) });
+    await api("/__gate/api/pack", { method: "POST", body: JSON.stringify(await seal(choice)) });
     load();
   } catch (ex) { err.textContent = ex.message; go.disabled = false; go.textContent = "Install the pack"; }
 });

@@ -20,6 +20,8 @@
 // Workers, which the cloudflared login doesn't give: an API token, or the
 // OAuth login of Cloudflare's own CLI, wrangler (refreshed here as it expires).
 
+import { errorPage } from "../relay/pages.mjs";
+import { pageHeaders } from "../relay/agent.mjs";
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { randomBytes, timingSafeEqual, createHash } from "node:crypto";
@@ -31,9 +33,7 @@ const COMPAT = "2026-01-01";
 const REDIRECT = "http://localhost:8976/oauth/callback";                 // the one wrangler's client allows
 // what Burrow needs: deploy one Worker and give it Custom Domains (and stay logged in)
 const SCOPES = ["account:read", "user:read", "workers:write", "workers_scripts:write", "workers_routes:write", "zone:read", "offline_access"];
-const PAGE = (title, text) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>
-<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#121110;color:#ece6da;font:16px system-ui,sans-serif">
-<div style="text-align:center;max-width:420px;padding:24px"><h1 style="font-weight:600;font-size:22px">${title}</h1><p style="color:#a49d92">${text}</p></div>`;
+const PAGE = (code, title, text) => errorPage({ code, title, text, again: false });
 
 export const WORKER_SOURCE = `// Aegis × Burrow: tunnel names on Cloudflare, handed to the gate through its tunnel.
 export default {
@@ -126,8 +126,8 @@ export class WorkerFront {
       const u = new URL(req.url || "/", "http://localhost");
       if (u.pathname !== "/oauth/callback") { res.writeHead(404); return res.end(); }
       this.finishLogin(u.search).then(
-        () => { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); res.end(PAGE("Cloudflare is connected", "Aegis × Burrow is setting up your tunnel names. You can close this tab.")); },
-        (e) => { res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" }); res.end(PAGE("That didn't work", String(e.message).replace(/[<&>]/g, ""))); });
+        () => { res.writeHead(200, pageHeaders("CONNECTED")); res.end(PAGE("CONNECTED", "Cloudflare is connected", "Aegis × Burrow is setting up your tunnel names. You can close this tab.")); },
+        (e) => { res.writeHead(400, pageHeaders("NOT-CONNECTED")); res.end(PAGE("NOT-CONNECTED", "Cloudflare wasn't connected", String(e.message))); });
     });
     srv.on("error", () => { /* 8976 busy (wrangler itself?): pasting the address still works */ });
     srv.listen(8976, "127.0.0.1");

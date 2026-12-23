@@ -4,46 +4,51 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#131416" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f6f7" media="(prefers-color-scheme: light)">
 <title>Set up {{title}}</title>
 <link rel="icon" href="/__gate/logos/aegis-burrow.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/__gate/login.css">
 </head>
 
-<body data-state="idle" data-mode="setup">
+<body data-mode="setup" data-state="idle">
 <main>
-  <div class="mark">
-    <img class="logo" src="/__gate/logos/aegis-burrow.svg" alt="" width="40" height="40">
-    <div class="mark-t"><b>Welcome to {{title}}</b><span>First run</span></div>
-    <i class="dot" aria-hidden="true"></i>
-  </div>
-
-  <p class="lede">Create the one login that guards this dashboard, Termix and every protected tunnel. It is sealed with <b>ML-KEM-768</b> before it leaves this page.</p>
-  <form id="f" autocomplete="on" novalidate>
-    <div class="field">
-      <label class="sr" for="username">Username</label>
-      <input id="username" name="username" placeholder="Choose a username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+  <section class="in">
+    <div class="brand"><img src="/__gate/logos/aegis-burrow.svg" alt="" width="38" height="38"><div><b>{{title}}</b><span>First run</span></div></div>
+    <div class="body">
+      <h1>Create your login</h1>
+      <p class="to">One login for this dashboard and every tunnel you put behind it.</p>
+      <form id="f" autocomplete="on" novalidate>
+        <div class="field" id="uf">
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus>
+        </div>
+        <div class="field">
+          <label for="password">Password, 10 characters or more</label>
+          <input id="password" name="password" type="password" autocomplete="new-password" minlength="10" required>
+          <button class="peek" id="peek" type="button" aria-label="Show password" aria-pressed="false">
+            <svg class="on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+          </button>
+        </div>
+        <div class="field">
+          <label for="password2">The same password again</label>
+          <input id="password2" name="password2" type="password" autocomplete="new-password" required>
+        </div>
+        <div class="caps" id="caps">Caps Lock is on</div>
+        <button id="go" type="submit"><i class="spin" aria-hidden="true"></i><span class="label">Create login</span></button>
+      </form>
+      <div id="msg" role="status" aria-live="polite"></div>
     </div>
-    <div class="field">
-      <label class="sr" for="password">Password</label>
-      <input id="password" name="password" type="password" placeholder="Password (10+ characters)" autocomplete="new-password" minlength="10" required>
-      <button class="peek" id="peek" type="button" aria-label="Show password" aria-pressed="false">
-        <svg class="on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
-        <svg class="off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
-      </button>
-    </div>
-    <div class="field">
-      <label class="sr" for="password2">Repeat the password</label>
-      <input id="password2" name="password2" type="password" placeholder="Repeat the password" autocomplete="new-password" required>
-    </div>
-    <div class="caps" id="caps">Caps Lock is on</div>
-    <button id="go" type="submit"><span class="label">Create login</span><i class="spin"></i></button>
-  </form>
-  <p id="msg" role="status" aria-live="polite"></p>
-
-  <footer>
-    <span><b>ML-KEM-768 + X25519</b></span><span>→</span><span><b>AES-256-GCM ×2</b></span>
-  </footer>
+  </section>
+  <aside class="way" aria-label="The way in">
+    <ol>
+      <li class="s on" id="s-you"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="2.2"/><path d="M8.5 20h7M12 16.5V20"/></svg><u aria-hidden="true"><svg class="v" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 12.4 3.7 3.6 7.3-7.7"/></svg><svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="m7.6 7.6 8.8 8.8m0-8.8-8.8 8.8"/></svg></u></i><div><b>This browser</b><span>Ready</span></div></li>
+      <li class="s" id="s-seal"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2.6"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5M12 14.3v2"/></svg><u aria-hidden="true"><svg class="v" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 12.4 3.7 3.6 7.3-7.7"/></svg><svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="m7.6 7.6 8.8 8.8m0-8.8-8.8 8.8"/></svg></u></i><div><b>One-time seal</b><span>Locks what you type before it's sent</span></div></li>
+      <li class="s" id="s-gate"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 5.6v5.6c0 4.4 3 8.1 7 9.4 4-1.3 7-5 7-9.4V5.6L12 3Z"/><path d="M9.4 15.2v-3a2.6 2.6 0 0 1 5.2 0v3"/></svg><u aria-hidden="true"><svg class="v" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 12.4 3.7 3.6 7.3-7.7"/></svg><svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="m7.6 7.6 8.8 8.8m0-8.8-8.8 8.8"/></svg></u></i><div><b>{{title}}</b><span>Keeps a hash of it, never the password</span></div></li>
+      <li class="s" id="s-dest"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.6"/><path d="M3.5 9h17M6.6 6.8h.01M9.2 6.8h.01"/></svg><u aria-hidden="true"><svg class="v" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 12.4 3.7 3.6 7.3-7.7"/></svg><svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="m7.6 7.6 8.8 8.8m0-8.8-8.8 8.8"/></svg></u></i><div><b>Your dashboard</b><span>Opens next</span></div></li>
+    </ol>
+  </aside>
 </main>
 <script type="module" src="/__gate/login.js"></script>
 </body>

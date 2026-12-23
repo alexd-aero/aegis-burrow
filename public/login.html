@@ -4,42 +4,49 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#000000">
-<title>{{title}}</title>
+<meta name="theme-color" content="#131416" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f6f7" media="(prefers-color-scheme: light)">
+<title>Sign in · {{title}}</title>
 <link rel="icon" href="/__gate/logos/aegis-burrow.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/__gate/login.css">
 </head>
 
-<body data-state="{{state}}"{{only}}>
+<body data-mode="login" data-state="{{state}}"{{only}}>
 <main>
-  <div class="mark">
-    <span class="shield" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 4 5.5v6c0 4.9 3.4 8.8 8 10 4.6-1.2 8-5.1 8-10v-6l-8-3Z"/><rect x="9" y="10.5" width="6" height="5" rx="1"/><path d="M10.5 10.5V9a1.5 1.5 0 0 1 3 0v1.5"/></svg></span>
-    <div class="mark-t"><b>{{title}}</b><span>{{subtitle}}</span></div>
-    <i class="dot" aria-hidden="true"></i>
-  </div>
-
-  {{sso}}
-  <form id="f" autocomplete="on" novalidate>
-    <div class="field">
-      <label class="sr" for="username">Username</label>
-      <input id="username" name="username" placeholder="Username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+  <section class="in">
+    <div class="brand"><img src="/__gate/logos/aegis-burrow.svg" alt="" width="38" height="38"><div><b>{{title}}</b><span>{{subtitle}}</span></div></div>
+    <div class="body">
+      <h1>Sign in</h1>
+      <p class="to">{{to}}</p>
+      {{sso}}
+      <form id="f" autocomplete="on" novalidate>
+        <div class="who" id="who" hidden><i aria-hidden="true"></i><b></b><button type="button" id="notme">Not you?</button></div>
+        <div class="field" id="uf">
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus>
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button class="peek" id="peek" type="button" aria-label="Show password" aria-pressed="false">
+            <svg class="on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+          </button>
+        </div>
+        <div class="caps" id="caps">Caps Lock is on</div>
+        <button id="go" type="submit"><i class="spin" aria-hidden="true"></i><span class="label">Sign in</span></button>
+      </form>
+      <div id="msg" data-idle="{{stay}}" role="status" aria-live="polite">{{msg}}</div>
     </div>
-    <div class="field">
-      <label class="sr" for="password">Password</label>
-      <input id="password" name="password" type="password" placeholder="Password" autocomplete="current-password" required>
-      <button class="peek" id="peek" type="button" aria-label="Show password" aria-pressed="false">
-        <svg class="on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
-        <svg class="off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
-      </button>
-    </div>
-    <div class="caps" id="caps">Caps Lock is on</div>
-    <button id="go" type="submit"><span class="label">Unlock</span><i class="spin"></i></button>
-  </form>
-  <p id="msg" role="status" aria-live="polite">{{msg}}</p>
-
-  <footer>
-    <span><b>ML-KEM-768 + X25519</b></span><span>→</span><span><b>AES-256-GCM ×2</b></span>
-  </footer>
+  </section>
+  <aside class="way" aria-label="The way in">
+    <ol>
+      <li class="s on" id="s-you"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="2.2"/><path d="M8.5 20h7M12 16.5V20"/></svg><u aria-hidden="true"><svg class="v" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 12.4 3.7 3.6 7.3-7.7"/></svg><svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="m7.6 7.6 8.8 8.8m0-8.8-8.8 8.8"/></svg></u></i><div><b>This browser</b><span>Ready</span></div></li>
+      <li class="s" id="s-seal"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2.6"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5M12 14.3v2"/></svg><u aria-hidden="true"><svg class="v" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 12.4 3.7 3.6 7.3-7.7"/></svg><svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="m7.6 7.6 8.8 8.8m0-8.8-8.8 8.8"/></svg></u></i><div><b>One-time seal</b><span>Locks what you type before it's sent</span></div></li>
+      <li class="s" id="s-gate"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 5.6v5.6c0 4.4 3 8.1 7 9.4 4-1.3 7-5 7-9.4V5.6L12 3Z"/><path d="M9.4 15.2v-3a2.6 2.6 0 0 1 5.2 0v3"/></svg><u aria-hidden="true"><svg class="v" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 12.4 3.7 3.6 7.3-7.7"/></svg><svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="m7.6 7.6 8.8 8.8m0-8.8-8.8 8.8"/></svg></u></i><div><b>{{title}}</b><span>Checks it</span></div></li>
+      <li class="s" id="s-dest"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.6"/><path d="M3.5 9h17M6.6 6.8h.01M9.2 6.8h.01"/></svg><u aria-hidden="true"><svg class="v" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 12.4 3.7 3.6 7.3-7.7"/></svg><svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="m7.6 7.6 8.8 8.8m0-8.8-8.8 8.8"/></svg></u></i><div><b>{{dest}}</b><span>{{destsub}}</span></div></li>
+    </ol>
+  </aside>
 </main>
 <script type="module" src="/__gate/login.js"></script>
 </body>

@@ -54,7 +54,10 @@ import { Burrow } from "../burrow/index.mjs";
 import { CHECK_PATH } from "../burrow/edge.mjs";
 import { readProxyHeader } from "../burrow/proxyproto.mjs";
 import { createServer as createNetServer, connect as netConnect, isIP } from "node:net";
-import { RelayLink, AGENT_VERSION, visitorPage, verify as relayVerify } from "../burrow/relaylink.mjs";
+import { RelayLink, AGENT_VERSION, visitorPage, visitorStep, pageHeaders, verify as relayVerify } from "../burrow/relaylink.mjs";
+import { appTrouble } from "../burrow/trouble.mjs";
+import { errorPage } from "../relay/pages.mjs";
+import { Traces, newTrace, cleanTrace, tracePage } from "./trace.mjs";
 import { L4Home } from "../burrow/l4.mjs";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { checkLock, cleanNaming } from "../burrow/tunnels.mjs";
@@ -108,6 +111,14 @@ if (settings.get("moved")) {
   serveMoved({ moved: settings.get("moved"), listen: LISTEN, tls: TLS, tlsOptions: () => tlsOptions(), log: (...a) => console.log(new Date().toISOString(), ...a) });
   await new Promise(() => {});
 }
+// what the sign-in pages say about a wrong try: how many are left, or how long the break lasts
+const triesLeft = (ip) => ({ left: Math.max(0, lockout().fails - (fails.get(ip) || []).filter((t) => Date.now() - t < lockout().windowMs).length), minutes: Math.round(lockout().windowMs / 60000) });
+const lockedOut = (ip) => {
+  const { fails: max, windowMs } = lockout(), list = fails.get(ip) || [], oldest = list[Math.max(0, list.length - max)] || Date.now();
+  const retryIn = Math.max(1, Math.ceil((oldest + windowMs - Date.now()) / 1000));
+  return { error: `Too many attempts. Try again in ${Math.ceil(retryIn / 60)} minute${retryIn > 60 ? "s" : ""}.`, code: "LOCKED", retryIn };
+};
+const SEAL_FAILED = { error: "Secure handshake failed. Reload and try again.", code: "SEAL" };
 const lockout = () => {
   const l = settings.get("lockout") || {};
   return { fails: Math.max(3, Math.min(50, Number(l.attempts) || 5)), windowMs: Math.max(1, Math.min(1440, Number(l.minutes) || 15)) * 60000 };
@@ -118,6 +129,9 @@ function log(...args) { console.log(new Date().toISOString(), ...args); }
 const devices = new Devices({ file: join(DATA, "devices.json"), log });
 // developer API keys (aegis/apikeys.mjs): Settings → Developer, `aegis keys`, /__gate/v1
 const apiKeys = new ApiKeys({ file: join(DATA, "apikeys.json"), log });
+
+// every visit's ID, and what became of it (aegis/trace.mjs): /__gate/trace, `aegis trace ID`
+const traces = new Traces({ file: join(DATA, "traces.json"), log });
 
 // ---------- the audit log ----------
 // Who did what, kept apart from the noise: every sign-in (and failed one), sign-out,
@@ -254,7 +268,7 @@ const FILES = {};
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 for (const f of ["login.html", "setup.html", "unlock.html", "home.html", "tunnels.html", "settings.html", "welcome.html", "apps.html",
                  "login.js", "apps.js", "common.js", "home.js", "tunnels.js", "settings.js", "welcome.js", "distros.js", "fleet.js", "themes.js", "devkeys.js", "sso.js", "widgets.js", "backups.js", "ui.css", "login.css",
-                 "core/host.js", "core/host.css", "core/pages.js", "core/ext.js", "bg/nature.svg",
+                 "core/host.js", "core/host.css", "core/pages.js", "core/ext.js", "bg/nature.svg", "fonts/inter.woff2",
                  "logos/aegis.svg", "logos/aegis-burrow.svg", "logos/burrow.svg", "logos/termix.svg", "logos/forge.svg", "logos/weft.svg", "logos/burrow-pages.svg", "logos/bulwark.svg"]) {
   FILES[f] = readFileSync(join(PUBLIC, f));
 }
@@ -267,7 +281,7 @@ for (const f of Object.keys(FILES)) {
     .replace(/(["'(])(\/__gate\/[a-z-]+\.(?:js|css))(["')])/g, `$1$2?v=${VERSION}$3`)
     .replace(/(from\s+["']\.\/[a-z-]+\.js)(["'])/g, `$1?v=${VERSION}$2`));
 }
-const TYPES = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8" };
+const TYPES = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8", ".woff2": "font/woff2" };
 
 // ---------- themes (aegis/themes.mjs) and your own backgrounds (aegis/backdrops.mjs) ----------
 const themes = new Themes({ dir: join(DATA, "themes"), version: VERSION, log: (...a) => log(...a), parseSource, fetchSource });
@@ -313,6 +327,9 @@ function previewInfo(token) {
            backgrounds: p.m.backgrounds ? { ...p.m.backgrounds, recommended: [] } : null, background: p.m.backgrounds?.default ? `theme:${p.m.backgrounds.default}` : null,
            extends: p.sorted.extends, api: p.m.api };
 }
+// the line under the name on the sign-in page: the owner's own words, else the address people are really on
+const subtitleSet = () => { const s = (settings.get("login") || {}).subtitle || ""; return s === "Secure channel" ? "" : s; };   // the old default
+const subtitleOf = (req) => subtitleSet() || hostWithPort(req);
 function injectHost(html, req, preview) {
   const cfg = JSON.stringify(hostConfig(req, preview)).replace(/</g, "\\u003c");
   const tag = `<link rel="stylesheet" href="/__gate/core/host.css?v=${VERSION}"><script id="weft-host" type="application/json">${cfg}</script><script src="/__gate/core/host.js?v=${VERSION}"></script>`;
@@ -322,7 +339,7 @@ function dashPageHtml(req, name, preview = null) {
   const t = preview ? themes.file(name, { token: preview }) : themes.file(name, { off: themeOff(req) });
   const tag = preview ? (themes.file("ui.css", { token: preview })?.tag || "p") : (themeOff(req) ? null : themes.active?.tag || null);
   let html = t ? themed(t.buf, ".html", null).toString("utf8") : FILES[name].toString();
-  html = html.replaceAll("{{title}}", esc(settings.get("title"))).replaceAll("{{subtitle}}", esc((settings.get("login") || {}).subtitle || "Secure channel"));
+  html = html.replaceAll("{{title}}", esc(settings.get("title"))).replaceAll("{{subtitle}}", esc(subtitleOf(req)));
   // theme.css: the theme's styles on top of ours, after ui.css
   const layer = preview ? themes.file("theme.css", { token: preview }) : themes.file("theme.css", { off: themeOff(req) });
   if (layer) {
@@ -946,11 +963,11 @@ async function unlockRoute(t, req, res, url, host) {
   }
   if (req.method !== "POST") return send(res, 405, "");
   const ip = clientIp(req);
-  if (tooManyFails(ip)) { log("unlock throttled", ip, host); return sendJson(res, 429, { error: "Too many attempts. Try again in 15 minutes." }); }
+  if (tooManyFails(ip)) { log("unlock throttled", ip, host); return sendJson(res, 429, lockedOut(ip)); }
   let f;
   try { f = await unwrapSealed(await readJsonBody(req)); }
-  catch { recordFail(ip); return sendJson(res, 400, { error: "Secure handshake failed. Reload and try again." }); }
-  if (!checkLock(t.lock, f.password)) { recordFail(ip); log("unlock wrong password", ip, host); audit("tunnel password wrong", req); return sendJson(res, 401, { error: "Wrong password." }); }
+  catch { recordFail(ip); return sendJson(res, 400, SEAL_FAILED); }
+  if (!checkLock(t.lock, f.password)) { recordFail(ip); log("unlock wrong password", ip, host); audit("tunnel password wrong", req); return sendJson(res, 401, { error: "Wrong password.", code: "WRONG", ...triesLeft(ip) }); }
   fails.delete(ip); log("unlock ok", ip, host); audit("tunnel unlocked", req);
   return sendJson(res, 200, { ok: true, next: safeNext(f.next, "/") }, { "Set-Cookie": unlockCookie(req, t) });
 }
@@ -990,7 +1007,7 @@ function unlockCallback(t, req, res, url) {
   for (const [k, exp] of usedHops) if (exp < now) usedHops.delete(k);
   if (!s || s.p !== t.port || s.h !== hostOf(req) || s.e !== t.lock?.epoch || s.exp <= now || usedHops.has(s.n)) {
     log("unlock ticket refused", clientIp(req), hostOf(req));
-    return messagePage(res, 403, "Unlock expired", 'That unlock link expired. <a href="/">Try again</a>.');
+    return messagePage(res, 403, "That link expired", "It works once, for a minute after the password. Open the address again and you'll get a new one.", { sub: "The link was too old", link: { label: "Open it again", href: "/" } });
   }
   usedHops.set(s.n, s.exp);
   return send(res, 302, "", { Location: safeNext(url.searchParams.get("next"), "/"), "Set-Cookie": unlockCookie(req, t) });
@@ -1008,7 +1025,7 @@ function burrowInfo(t, res, host) {
 async function cloneRoute(t, req, res, host) {
   if (req.method !== "POST") return send(res, 405, "");
   const ip = clientIp(req);
-  if (tooManyFails(ip)) { log("clone throttled", ip, host); return sendJson(res, 429, { error: "Too many attempts. Try again in 15 minutes." }); }
+  if (tooManyFails(ip)) { log("clone throttled", ip, host); return sendJson(res, 429, lockedOut(ip)); }
   let f;
   try { f = await unwrapSealed(await readJsonBody(req)); }
   catch { recordFail(ip); return sendJson(res, 400, { error: "Secure handshake failed." }); }
@@ -1086,15 +1103,20 @@ function ssoOnlyCheck() {
 // The sign-in page: a button per provider that's on, above the password (or
 // instead of it: SSO only), and what went wrong with the last try.
 function loginPage(req, res, url) {
-  const l = settings.get("login") || {}, base = ssoBase(), list = base ? sso.shown() : [];
+  const base = ssoBase(), list = base ? sso.shown() : [];
   const only = ssoOnly() && !glassOk(req);
   const next = safeNext(url.searchParams.get("next"), "");
   const btns = list.map((p) => `<a class="sso-btn" href="${esc(`${base}/__gate/sso/${p.id}/start${next ? `?next=${encodeURIComponent(next)}` : ""}`)}">${iconOf(p)}`
     + `<span>${esc(buttonOf(p))}</span></a>`).join("");
   const why = SSO_MSG[url.searchParams.get("sso")] || "";
-  const html = FILES["login.html"].toString().replaceAll("{{title}}", () => esc(settings.get("title"))).replaceAll("{{subtitle}}", () => esc(l.subtitle || "Secure channel"))
+  // where this sign-in leads: a tunnel or another dashboard of ours (by the address they came from), else this dashboard
+  let dest = "";
+  try { const u = new URL(next || "/", "http://x"); const to = String(u.searchParams.get("to") || "").toLowerCase().replace(/:\d+$/, ""); if (u.pathname === "/__gate/sso" && (isWebDash(to) || (burrowOn() && tunnels.matchHost(to) !== null))) dest = to; } catch { /* not an address */ }
+  if (!dest && !isDashHost(hostOf(req))) dest = hostOf(req);
+  const html = FILES["login.html"].toString().replaceAll("{{title}}", () => esc(settings.get("title"))).replaceAll("{{subtitle}}", () => esc(subtitleOf(req)))
     .replace("{{sso}}", () => (btns ? `<div class="sso">${btns}${only ? "" : '<div class="sso-or">or your password</div>'}</div>` : ""))
-    .replace("{{state}}", why ? "err" : "idle").replace("{{only}}", only ? " data-sso-only" : "").replace("{{msg}}", () => esc(why));
+    .replace("{{state}}", why ? "err" : "idle").replace("{{only}}", only ? " data-sso-only" : "").replace("{{msg}}", () => (why ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.6v5.2M12 16.3h.01"/></svg><b>${esc(why.split(/(?<=\.) /)[0].replace(/\.$/, ""))}</b>${why.includes(". ") ? `<span>${esc(why.slice(why.indexOf(". ") + 2))}</span>` : ""}` : ""))
+    .replaceAll("{{dest}}", () => esc(dest || "Your dashboard")).replace("{{destsub}}", "Opens next").replace("{{stay}}", (() => { const d = Math.round(sessionTtl() / 864e5); return d === 1 ? "You stay signed in on this browser for a day." : `You stay signed in on this browser for ${d} days.`; })()).replace("{{to}}", () => (dest ? `to open <b>${esc(dest)}</b>` : "to open your dashboard"));
   send(res, 200, html, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": GATE_CSP });
 }
 
@@ -1107,7 +1129,7 @@ function ssoTestPage(res, p, { verdict, identity, error }) {
     : `${esc(p.name)} sent back:${row("subject", identity.sub)}${row("email", identity.email ? `${identity.email}${identity.emailVerified ? " (verified)" : " (not verified)"}` : "")}`
       + `${row("name", identity.name)}${row("username", identity.username)}${row("groups", identity.groups)}<br><br>`
       + (verdict.ok ? `Allowed (by ${esc(verdict.by)}): this account can sign in.` : `Not allowed: ${esc(verdict.why)}. Add it in Settings → Sign-in.`);
-  return messagePage(res, 200, title, `${body}<br><br>No one was signed in by this test. The result is waiting in Settings; you can close this window.`);
+  return messagePage(res, 200, title, [body, "No one was signed in by this test. The result is waiting in Settings; you can close this window."], { code: "TEST", way: false });
 }
 
 async function ssoRoute(req, res, id, action, url, host) {
@@ -1310,7 +1332,7 @@ const readJsonBody = async (req) => JSON.parse((await readBody(req)) || "{}");
 
 const SEC_HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" };
 const GATE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-  + "connect-src 'self'; img-src 'self' data:; media-src 'self'; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+  + "connect-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 function send(res, status, body, headers = {}) {
   const sec = res.req && isSecure(res.req) ? { "Strict-Transport-Security": "max-age=31536000" } : {};
@@ -1326,17 +1348,63 @@ const page = (res, name, headers = {}) => {
   if (DASH_PAGES.has(name) && res.req && isAuthed(res.req)) {
     return send(res, 200, dashPageHtml(res.req, name), { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": GATE_CSP, "Vary": "Cookie", ...headers });
   }
-  const l = settings.get("login") || {};
   const html = FILES[name].toString().replaceAll("{{title}}", esc(settings.get("title")))
-    .replaceAll("{{subtitle}}", esc(l.subtitle || "Secure channel"));
+    .replaceAll("{{subtitle}}", esc(subtitleOf(res.req)));
   send(res, 200, html, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": GATE_CSP, ...headers });
 };
 
-function messagePage(res, status, title, text) {
-  send(res, status, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#030304;color:#e8eaed;font:14px/1.5 system-ui,sans-serif}
-.c{max-width:380px;padding:26px 28px;border:1px solid rgba(255,255,255,.1);border-radius:16px;background:#0f1012}h1{font-size:17px;margin:0 0 6px}p{margin:0;color:#8a8f97}a{color:#e8eaed}</style></head>
-<body><div class="c"><h1>${title}</h1><p>${text}</p></div></body></html>`, { "Content-Type": "text/html; charset=utf-8" });
+// ---------- when something is in the way (relay/pages.mjs, burrow/trouble.mjs) ----------
+// How a visit came in, and the stations it passed: {relay | cloudflare | serveo | direct}
+const viaOf = (req) => req._viaRelay ? "relay" : viaProxy(req) ? (req.headers["cf-ray"] ? "cloudflare" : "relay") : viaServeo(req) ? "serveo" : "direct";
+const DOORS = { relay: { icon: "relay", name: "Public relay" }, cloudflare: { icon: "cloud", name: "Cloudflare" }, serveo: { icon: "cloud", name: "Serveo" } };
+const doorSteps = (via) => (DOORS[via] ? [{ ...DOORS[via], sub: "Working", state: "ok" }] : []);
+// o: {code, title, text, html?, stop: "gate" | "app", sub, app (its name; null: no app in this), since, auto, again, link, facts, ip,
+//     owner: {text, todo}, links (for the owner), why (for the trace), way: false (a plain notice)}
+function trouble(req, res, status, o) {
+  begin(req, res);
+  res._fate = { code: o.code, why: o.why || o.title, stop: o.stop || "gate", app: o.app || undefined };
+  if (!/text\/html/.test(req.headers.accept || "")) {
+    return sendJson(res, status, { error: o.title, code: o.code, trace: req._trace }, { "X-Aegis-Page": o.code });
+  }
+  const isMain = isDashHost(hostOf(req)), mine = !!settings.auth() && isAuthed(req), stop = o.stop || "gate";
+  const way = o.way === false ? [] : [visitorStep(req.headers["user-agent"]), ...doorSteps(viaOf(req)),
+    { icon: "gate", name: settings.get("title"), sub: stop === "gate" ? o.sub || "Turned you away" : "Working", state: stop === "gate" ? "bad" : "ok" },
+    ...(o.app === null ? [] : [{ icon: "app", name: o.app || "The site", sub: stop === "app" ? o.sub : "Not reached", state: stop === "app" ? "bad" : "off" }])];
+  const links = [...(o.links || []), { label: "Look up this visit", href: `${isMain || !mainHost() ? "" : `https://${mainHost()}`}/__gate/trace?id=${req._trace}` }];
+  const page = errorPage({
+    host: hostWithPort(req), code: o.code, title: o.title, text: o.text, html: !!o.html, trace: req._trace, font: true, way,
+    auto: req.method === "GET" || req.method === "HEAD" ? o.auto || 0 : 0, again: o.again !== false, link: o.link || null,
+    facts: [...(o.since ? [["Down since", { t: o.since, ago: true }]] : []), ...(o.ip ? [["Your address", o.ip]] : []), ...(o.facts || [])],
+    owner: mine && o.owner ? { ...o.owner, html: true, links } : null,
+    signIn: !mine && o.owner && settings.auth() && (isMain || mainHost()) ? `/__gate/login?next=${encodeURIComponent(safeNext(req.url, "/"))}` : "",
+  });
+  send(res, status, req.method === "HEAD" ? "" : page, { ...pageHeaders(o.code), ...(o.auto ? { "Retry-After": String(o.auto) } : {}) });
+}
+// a visit's ID: the relay's own when it came through there (inside the signed link), else a new one
+function begin(req, res) {
+  if (!req._trace) {
+    req._trace = (req._viaRelay && cleanTrace(req.headers["x-aegis-relay-trace"])) || newTrace();
+    req._t0 = Date.now();
+  }
+  delete req.headers["x-aegis-relay-trace"];
+  req.headers["x-aegis-trace"] = req._trace;                      // for the app's own log
+  if (!res.headersSent) res.setHeader("X-Aegis-Trace", req._trace);
+}
+// what became of it, once it's over. The dashboard's own quiet traffic isn't worth a line.
+function traceDone(req, res, host, ip) {
+  const path = String(req.url || "").split("?")[0], f = res._fate || {}, status = res.statusCode;
+  if (f.code && req.method === "HEAD") return;                      // an error page's own "is it back?"
+  if (!f.code && status < 400 && path.startsWith("/__gate/") && isDashHost(host)) return;
+  traces.add({ id: req._trace, t: req._t0, ip, host, method: req.method, path: path.slice(0, 200), status, ms: Date.now() - req._t0, via: viaOf(req), ua: String(req.headers["user-agent"] || "").slice(0, 160),
+               ...f, ...(res.writableFinished ? {} : { left: true }) });
+}
+// -> a visit by its ID, here or (when home never saw it) on the VPS
+const traceFind = async (v) => { const id = cleanTrace(v); return id ? traces.get(id) || await relayLink.trace(id).catch(() => null) : null; };
+
+// a notice in the same look (text: HTML)
+const NOTICE = { 403: "EXPIRED", 404: "NOT-HERE", 502: "APP-FAILED", 503: "NOT-SET-UP" };
+function messagePage(res, status, title, text, o = {}) {
+  return trouble(res.req, res, status, { code: NOTICE[status] || "NOTICE", title, text, html: true, app: null, sub: title, again: false, ...o });
 }
 
 // First run: no login yet. Someone sitting at this machine may create it;
@@ -1369,17 +1437,17 @@ async function handleGate(req, res, path, url, host, isMain) {
       // our own scripts under a theme: their links carry the theme's tag too
       return send(res, 200, themed(FILES[asset], ".js", themes.active.tag), { "Content-Type": TYPES[extname(asset)], "Cache-Control": "private, no-store", "Vary": "Cookie" });
     }
-    return send(res, 200, FILES[asset], { "Content-Type": TYPES[extname(asset)], "Cache-Control": "no-cache" });
+    return send(res, 200, FILES[asset], { "Content-Type": TYPES[extname(asset)], "Cache-Control": asset.endsWith(".woff2") ? "public, max-age=2592000" : "no-cache" });
   }
   if (path === "/__gate/challenge" && req.method === "POST") return sendJson(res, 200, newChallenge());
 
   if (!settings.auth()) {
-    if (!isMain) return messagePage(res, 503, "Not set up yet", "Aegis needs its first login before tunnels work.");
+    if (!isMain) return messagePage(res, 503, "Not set up yet", "This server needs its first login before its sites open.", { sub: "Not set up yet", auto: 30, again: true });
     if (path === "/__gate/setup" && req.method === "GET") return page(res, "setup.html");
     if (path === "/__gate/setup" && req.method === "POST") {
       let f;
       try { f = await unwrapSealed(await readJsonBody(req)); }
-      catch { return sendJson(res, 400, { error: "Secure handshake failed. Reload and try again." }); }
+      catch { return sendJson(res, 400, SEAL_FAILED); }
       if (!setupAllowed(req, f.token)) return sendJson(res, 403, { error: "This setup link is not valid. Use the one the installer printed (`aegis setup-link`)." });
       const username = String(f.username || "").trim();
       if (!/^[A-Za-z0-9._@-]{2,64}$/.test(username)) return sendJson(res, 400, { error: "Username: 2-64 letters, digits, . _ @ -" });
@@ -1430,7 +1498,7 @@ async function handleGate(req, res, path, url, host, isMain) {
     const ip = clientIp(req);
     if (tooManyFails(ip)) {
       log("auth throttled", ip, host); audit("sign-in throttled", req);
-      return sendJson(res, 429, { error: "Too many attempts. Try again in 15 minutes." });
+      return sendJson(res, 429, lockedOut(ip));
     }
     if (ssoOnly() && !glassOk(req)) {
       log("auth refused: SSO only", ip, host); audit("sign-in refused", req, { why: "password sign-in is hidden (SSO only)" });
@@ -1440,12 +1508,12 @@ async function handleGate(req, res, path, url, host, isMain) {
     try { creds = await unwrapSealed(await readJsonBody(req)); }
     catch (e) {
       recordFail(ip); log("auth decrypt failed", ip, e.message); audit("sign-in garbled", req);
-      return sendJson(res, 400, { error: "Secure handshake failed. Reload and try again." });
+      return sendJson(res, 400, SEAL_FAILED);
     }
     if (!checkCredentials(creds.username, creds.password)) {
       recordFail(ip); log("auth bad credentials", ip, host);
       audit("sign-in failed", req, { user: String(creds.username || "").slice(0, 64), why: creds.username === settings.auth()?.username ? "wrong password" : "unknown username" });
-      return sendJson(res, 401, { error: "Invalid username or password." });
+      return sendJson(res, 401, { error: "Invalid username or password.", code: "WRONG", ...triesLeft(ip) });
     }
     fails.delete(ip); log("auth ok", ip, host); audit("sign-in", req, { user: String(creds.username || "") });
     burrow.shield.trust(ip);
@@ -1462,7 +1530,7 @@ async function handleGate(req, res, path, url, host, isMain) {
     const t = openTicket(url.searchParams.get("t"), host);
     if (!t) {
       log("sso ticket refused", clientIp(req), host); audit("sign-in link refused", req);
-      return messagePage(res, 403, "Sign-in expired", 'That sign-in link expired. <a href="/">Try again</a>.');
+      return messagePage(res, 403, "That sign-in expired", "Signing in hands this address a link that works once, for a minute. Open the address again and you'll get a new one.", { sub: "The link was too old", link: { label: "Open it again", href: "/" } });
     }
     // the same device key on this host too, so the gate knows the device here even once the session ends
     const dev = t.dev && devices.has(t.dev) ? t.dev : null;
@@ -1483,7 +1551,7 @@ async function handleGate(req, res, path, url, host, isMain) {
     const port = !toDash && burrowOn() ? tunnels.matchHost(to) : null;
     if (!toDash && (port === null || !tunnels.get(port))) {
       log("sso: nowhere to send", clientIp(req), JSON.stringify(to).slice(0, 120));
-      return messagePage(res, 404, "Not one of yours", `${esc(to || "That address")} isn't a dashboard or a tunnel of this Aegis (any more). <a href="/">Back home</a>.`);
+      return messagePage(res, 404, "Not one of yours", `${esc(to || "That address")} isn't a dashboard or a tunnel of this server, or not any more.`, { sub: "Doesn't know that address", link: { label: "Back to the dashboard", href: "/" } });
     }
     const s = sessionOf(req);
     if (!s) return send(res, 302, "", { Location: "/__gate/login?next=" + encodeURIComponent(req.url) });
@@ -1541,6 +1609,10 @@ async function handleGate(req, res, path, url, host, isMain) {
     return send(res, 302, "", { Location: "/" + qs, "Set-Cookie": `${goName(req)}=termix; ${cookieAttrs(req, 30).replace("SameSite=Lax", "SameSite=Strict")}` });
   }
   if (path === "/__gate/tunnels") return page(res, "tunnels.html");
+  if (path === "/__gate/trace" && req.method === "GET") {
+    const q = String(url.searchParams.get("id") || "").slice(0, 60), r = q ? await traceFind(q) : null;
+    return send(res, 200, tracePage({ title: settings.get("title"), q, r, list: traces.failures(40), step: visitorStep, doors: doorSteps }), { ...pageHeaders("TRACE"), "X-Aegis-Page": "" });
+  }
   if (path === "/__gate/apps") return page(res, "apps.html");
   // ---- themes: the active theme's extra files, package files (previews), previews of a staged one, the way out
   if (path === "/__gate/theme-off" || path === "/__gate/theme-on") {
@@ -1735,7 +1807,7 @@ function me(req) {
     modules: { burrow: burrowOn(), fleet: fleet.enabled() },
     fleet: fleetSummary(),
     home: settings.get("home") || null,
-    login: { subtitle: (settings.get("login") || {}).subtitle || "Secure channel" },
+    login: { subtitle: subtitleSet() },
     sessionDays: sessionTtl() / 864e5, lockout: { attempts: lockout().fails, minutes: lockout().windowMs / 60000 },
     pack: pack.status(),
     pages: pagesView(),
@@ -1812,7 +1884,7 @@ function savePrefs(p) {
   if ("title" in p) patch.title = str(p.title, 40) || "Aegis";
   // a save that doesn't mention the widgets (Customize's tiles, an older page) keeps them as they were
   if ("home" in p) patch.home = p.home === null ? null : cleanHome(p.home && !("widgets" in p.home) ? { ...p.home, widgets: (settings.get("home") || {}).widgets } : p.home);
-  if ("login" in p) patch.login = { subtitle: str(p.login?.subtitle, 40) || "Secure channel" };
+  if ("login" in p) patch.login = { subtitle: str(p.login?.subtitle, 40) || "" };
   if ("sessionDays" in p) patch.sessionDays = Math.max(1, Math.min(365, Math.round(Number(p.sessionDays) || 30)));
   if ("lockout" in p) patch.lockout = { attempts: Math.max(3, Math.min(50, Math.round(Number(p.lockout?.attempts) || 5))),
                                         minutes: Math.max(1, Math.min(1440, Math.round(Number(p.lockout?.minutes) || 15))) };
@@ -1991,7 +2063,7 @@ async function handleApi(req, res, path, url) {
       const body = await readJsonBody(req);
       if (body.skip) { pack.skip(); return sendJson(res, 200, pack.status()); }
       let choice;
-      try { choice = await unwrapSealed(body); } catch { return sendJson(res, 400, { error: "Secure handshake failed. Reload and try again." }); }
+      try { choice = await unwrapSealed(body); } catch { return sendJson(res, 400, SEAL_FAILED); }
       return sendJson(res, 200, pack.run(choice));
     }
     // backups (aegis/backups.mjs): {status, json} too; 64 KB of body: ten targets fit
@@ -2169,9 +2241,9 @@ async function handleApi(req, res, path, url) {
     // account
     if (path === "/__gate/api/password" && req.method === "POST") {
       const ip = clientIp(req);
-      if (tooManyFails(ip)) return sendJson(res, 429, { error: "Too many attempts. Try again in 15 minutes." });
+      if (tooManyFails(ip)) return sendJson(res, 429, lockedOut(ip));
       let f;
-      try { f = await unwrapSealed(await readJsonBody(req)); } catch { return sendJson(res, 400, { error: "Secure handshake failed. Reload and try again." }); }
+      try { f = await unwrapSealed(await readJsonBody(req)); } catch { return sendJson(res, 400, SEAL_FAILED); }
       if (!checkCredentials(settings.auth().username, f.current)) { recordFail(ip); audit("password change refused", req, { why: "wrong current password" }); return sendJson(res, 401, { error: "The current password is wrong." }); }
       const username = String(f.username || settings.auth().username).trim();
       if (!/^[A-Za-z0-9._@-]{2,64}$/.test(username)) return sendJson(res, 400, { error: "Username: 2-64 letters, digits, . _ @ -" });
@@ -2181,6 +2253,7 @@ async function handleApi(req, res, path, url) {
       devices.forgetAll(); req._dev = null;
       return sendJson(res, 200, { ok: true }, { "Set-Cookie": [sessionCookie(req, b64u(randomBytes(12))), enrollDevice(req)] });
     }
+    if (path === "/__gate/api/trace" && req.method === "GET") return sendJson(res, 200, { trace: await traceFind(url.searchParams.get("id")), failures: traces.failures(40) });
     if (path === "/__gate/api/audit" && req.method === "GET") return sendJson(res, 200, { events: auditRead(Number(url.searchParams.get("n")) || 300) });
     // your devices
     if (path === "/__gate/api/devices" && req.method === "GET") return sendJson(res, 200, { devices: devices.list(deviceOf(req)) });
@@ -2561,7 +2634,7 @@ function proxyMount(m, req, res, upPath) {
     res.writeHead(upRes.statusCode, h);
     upRes.pipe(res);
   });
-  r.on("error", (e) => { log(`${m.id} upstream error`, e.message); if (!res.headersSent) messagePage(res, 502, `${m.name} is not responding`, "Check it on this machine, or put it back at its own address under Settings → Advanced."); else res.destroy(); });
+  r.on("error", (e) => { log(`${m.id} upstream error`, e.message); if (!res.headersSent) trouble(req, res, 502, { ...appTrouble(e, { host: m.up.host, port: m.up.port, settings: "Settings → Advanced" }), title: `${m.name} isn't answering`, stop: "app", app: m.name, auto: 6, why: `${m.up.host}:${m.up.port}: ${e.code || e.message}` }); else res.destroy(); });
   req.pipe(r);
 }
 
@@ -2607,7 +2680,7 @@ function proxy(req, res, extra) {
     });
     upRes.on("error", () => res.destroy());
   });
-  r.on("error", (e) => { log("termix upstream error", e.message); if (!res.headersSent) messagePage(res, 502, "Termix is not responding", "Check it under Settings → Termix."); else res.destroy(); });
+  r.on("error", (e) => { log("termix upstream error", e.message); if (!res.headersSent) trouble(req, res, 502, { ...appTrouble(e, { host: up.host, port: up.port, settings: "Settings → Termix" }), title: "Termix isn't answering", stop: "app", app: "Termix", auto: 6, links: [{ label: "Termix settings", href: "/__gate/settings#termix" }], why: `${up.host}:${up.port}: ${e.code || e.message}` }); else res.destroy(); });
   req.pipe(r);
 }
 
@@ -2641,21 +2714,26 @@ function isPageLoad(req) {
 
 // ---------- tunnel hosts ----------
 
-function notFoundPage(res, why) {
-  messagePage(res, why === "paused" ? 503 : 404, why === "paused" ? "This tunnel is paused" : "No tunnel here",
-              why === "paused" ? "Its owner switched it off for now." : "Nothing is published on this address.");
+const burrowLink = (port) => `${mainHost() ? `https://${mainHost()}` : ""}/__gate/tunnels#/${port}`;
+// our pages on a name that isn't anyone's still need their font
+const wantsFont = (req) => req.url === "/__gate/fonts/inter.woff2";
+function notFoundPage(req, res, why, port = null) {
+  if (wantsFont(req)) return send(res, 200, FILES["fonts/inter.woff2"], { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=2592000" });
+  if (why === "paused") return trouble(req, res, 503, { code: "PAUSED", title: "This address is switched off", text: "Its owner paused it. It may come back later.", sub: "Paused by its owner", auto: 30,
+    owner: { text: "You paused this tunnel.", todo: ["Switch it back on under Burrow."] }, links: port ? [{ label: "Open it in Burrow", href: burrowLink(port) }] : [] });
+  return trouble(req, res, 404, { code: "NO-SUCH-ADDRESS", title: "Nothing lives at this address", text: "The server is up, but no site uses this name. Check the spelling, or ask whoever gave you the link.", sub: "No site by this name", app: null, again: false });
 }
 
 async function tunnelRequest(port, req, res, path, url, host) {
   const t = tunnels.get(port);
-  if (!t) return notFoundPage(res, "none");
+  if (!t) return notFoundPage(req, res, "none");
   if (path === "/__gate/unlock" && t.access === "password" && t.enabled) return unlockRoute(t, req, res, url, host);
   if (path === "/__gate/burrow" && req.method === "GET") return burrowInfo(t, res, host);
   if (path === "/__gate/clone" && t.access === "password" && t.enabled) return cloneRoute(t, req, res, host);
   if (path === "/__gate/unlock/hop" && req.method === "GET" && t.access === "password" && t.enabled) return unlockHop(t, req, res, url, host);
   if (path === "/__gate/unlock/callback" && req.method === "GET" && t.access === "password" && t.enabled) return unlockCallback(t, req, res, url);
   if (path.startsWith("/__gate/")) return handleGate(req, res, path, url, host, false);
-  if (!t.enabled) return notFoundPage(res, "paused");
+  if (!t.enabled) return notFoundPage(req, res, "paused", port);
   if (!mayOpen(req, t)) {
     // x-burrow-gate: a clone of this tunnel learns it was turned away, and why
     const why = { "X-Burrow-Gate": t.access === "password" ? "password" : "login" };
@@ -2671,7 +2749,8 @@ async function tunnelRequest(port, req, res, path, url, host) {
     // a .local name signs in right there: the main domain's sign-in can't hand a session to a name only this network knows
     return send(res, 302, "", { Location: mainHost() && !hostOf(req).endsWith(".local") ? ssoUrl(hostWithPort(req), req.url) : "/__gate/login?next=" + next, ...why });
   }
-  tunnels.proxy(port, req, res, { stripCookie: stripGateCookie });
+  tunnels.proxy(port, req, res, { stripCookie: stripGateCookie,
+    trouble: (status, o) => trouble(req, res, status, { ...o, app: o.stop === "app" ? t.name || "The app" : undefined, links: [{ label: "Open it in Burrow", href: burrowLink(port) }] }) });
 }
 
 // ---------- server ----------
@@ -2691,7 +2770,7 @@ function frontClaim(req) {
 // banned addresses, blocklisted ones and payloads stop here. The main host's
 // sign-in stays open to everyone (it is throttled), so you can never lock
 // yourself out: signing in lifts a ban on your address.
-const SIGN_IN_PATHS = new Set(["/__gate/login", "/__gate/login.css", "/__gate/login.js", "/__gate/logos/aegis-burrow.svg", "/__gate/challenge", "/__gate/auth"]);
+const SIGN_IN_PATHS = new Set(["/__gate/login", "/__gate/login.css", "/__gate/login.js", "/__gate/fonts/inter.woff2", "/__gate/logos/aegis-burrow.svg", "/__gate/challenge", "/__gate/auth"]);
 function shieldStop(req, path, host) {
   const isMain = isDashHost(host);
   if (isMain && (SIGN_IN_PATHS.has(path) || SSO_PATH.test(path))) return null;
@@ -2726,6 +2805,8 @@ async function handler(req, res) {
   const host = hostOf(req);
   const url = new URL(req.url || "/", "http://x");
   const path = url.pathname;
+  begin(req, res);
+  { const ip = clientIp(req); res.once("close", () => traceDone(req, res, host, ip)); }
   try {
     // a relay (Caddy with on-demand TLS, on a server of yours) asks before it
     // fetches a certificate for a tunnel name; only this machine may ask
@@ -2739,9 +2820,11 @@ async function handler(req, res) {
     if (stop) {
       // the guard's own page for a person (checking: it reloads by itself; blocked), plain text for anything else
       if (stop.page && /text\/html/.test(req.headers.accept || "")) {
-        return send(res, stop.status, visitorPage(stop.page, { ip: clientIp(req), retry: stop.retry }), { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
-          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'", ...(stop.retry ? { "Retry-After": String(stop.retry) } : {}) });
+        res._fate = { code: stop.page === "checking" ? "CHECKING" : "BLOCKED", why: stop.why || (stop.page === "checking" ? "a new address, being looked up" : "the shield turned it away"), stop: "gate" };
+        return send(res, stop.status, visitorPage(stop.page, { ip: clientIp(req), retry: stop.retry, host, ua: req.headers["user-agent"], trace: req._trace, before: doorSteps(viaOf(req)),
+          door: { icon: "gate", name: settings.get("title") }, after: [{ icon: "app", name: "The site" }] }), { ...pageHeaders(res._fate.code), ...(stop.retry ? { "Retry-After": String(stop.retry) } : {}) });
       }
+      res._fate = { code: "BLOCKED", why: stop.why || String(stop.body || "").trim().slice(0, 160) || "the shield turned it away", stop: "gate" };
       return send(res, stop.status, stop.body, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close", ...(stop.retry ? { "Retry-After": String(stop.retry) } : {}) });
     }
     if (req._key?.error) {
@@ -2758,7 +2841,7 @@ async function handler(req, res) {
                                                : `https://${mainHost()}${next}` });
     }
     const isMain = isDashHost(host);
-    if (!isMain) return send(res, 404, "Not found");
+    if (!isMain) return notFoundPage(req, res, "none");
     // an app served under a path of the dashboard (it may live under /__gate/ too)
     const mount = settings.auth() ? mountAt(path) : null;
     if (mount) {
@@ -2804,8 +2887,10 @@ async function handler(req, res) {
     }
     proxy(req, res, renew.length ? { setCookie: renew } : undefined);
   } catch (e) {
-    log("handler error", e.message);
-    if (!res.headersSent) send(res, 500, "Internal error"); else res.destroy();
+    log("handler error", req._trace, e.message);
+    if (res.headersSent) return res.destroy();
+    trouble(req, res, 500, { code: "GATE-ERROR", title: "Something broke on this server", text: "That's a fault on the server, not on your side. Trying again may work; if it keeps happening, send its owner the details below.", sub: "Stumbled over this request", why: e.message,
+      owner: { text: `The gate failed with <code>${esc(e.message)}</code>.`, todo: ["Look for the trace ID in the gate's log.", "If it keeps happening, it's a bug worth reporting."] } });
   }
 }
 
@@ -2822,6 +2907,7 @@ function tlsOptions() {
 const server = TLS ? createHttpsServer(tlsOptions(), handler) : createHttpServer(handler);
 
 server.on("upgrade", (req, socket, head) => {
+  for (const k of ["x-aegis-relay-trace", "x-aegis-trace"]) delete req.headers[k];
   frontClaim(req);
   const host = hostOf(req);
   // a linked machine's agent (signed per machine; nothing else is answered there)
@@ -2906,6 +2992,7 @@ function portListen(p) {
   const srv = createHttpsServer(edgeTls(), (req, res) => {
     req.headers.host = `${hostOf(req)}:${p}`;
     if (edgeAdmit(req)) return handler(req, res);
+    if (wantsFont(req) || /text\/html/.test(req.headers.accept || "")) return notFoundPage(req, res, "none");
     res.writeHead(421, { "Content-Type": "text/plain" }); res.end("Misdirected request");
   });
   srv.on("upgrade", (req, socket, head) => {
@@ -2969,6 +3056,7 @@ function edgeListen() {
       return res.end(ok ? tunnels.edge.checkToken : "");
     }
     if (edgeAdmit(req)) return handler(req, res);
+    if (wantsFont(req) || /text\/html/.test(req.headers.accept || "")) return notFoundPage(req, res, "none");
     res.writeHead(421, { "Content-Type": "text/plain" }); res.end("Misdirected request");
   });
   edgeServer.on("upgrade", (req, socket, head) => {
@@ -3023,12 +3111,14 @@ function relayAdmit(req) {
     if (relayRefused.size > 1000) relayRefused.clear();
     return "unsigned";
   }
+  req._viaRelay = true;
   if (burrow.matchHost(host) === null) return "unknown";
   req.headers["cf-connecting-ip"] = ip;
   req.headers["x-forwarded-proto"] = "https";
   return "ok";
 }
 const relayRefuse = (res, why, host) => {
+  if (why === "unknown") { res.setHeader("X-Aegis-Relay", "no-tunnel"); if (wantsFont(res.req) || /text\/html/.test(res.req.headers.accept || "")) return notFoundPage(res.req, res, "none"); }
   res.writeHead(why === "unknown" ? 404 : 403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Aegis-Relay": why === "unknown" ? "no-tunnel" : "bad-signature" });
   res.end(why === "unknown" ? `No tunnel is called ${host} here.` : "Not signed by your relay.");
 };
@@ -3481,6 +3571,8 @@ burrow.listenControl(join(DATA, "control.sock"), async (method, path, readJson) 
   // the home screen and `aegis status`
   if (path === "/overview" && method === "GET") return ok(await overview());
   if (path === "/audit" && method === "GET") return ok({ events: auditRead(300) });
+  if (path === "/trace" && method === "GET") return ok({ failures: traces.failures(20) });
+  if (path.startsWith("/trace/") && method === "GET") { const r = await traceFind(path.slice(7)); return r ? ok({ trace: r }) : no(404, "No visit with that ID (any more). Visits that went through are kept for a while, failed ones for a week."); }
   // aegis setup: the first login, from the terminal
   if (path === "/setup" && method === "POST") {
     if (settings.auth()) return no(409, "The login already exists. Change it with: aegis passwd");
@@ -3696,7 +3788,7 @@ burrow.listenControl(join(DATA, "control.sock"), async (method, path, readJson) 
   if (xc) return extRoute(xc[1], xc[2] || "/", method, new URLSearchParams(), readJson, "control");
   return null;
 });
-for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { relayLink.stop(); burrow.stop(); serveo.stop(); devices.stop(); apiKeys.stop(); uptime.stop(); backups.stop(); mdns.stop(); process.exit(0); });
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { traces.stop(); relayLink.stop(); burrow.stop(); serveo.stop(); devices.stop(); apiKeys.stop(); uptime.stop(); backups.stop(); mdns.stop(); process.exit(0); });
 
 const LOCAL_URL = `${TLS ? "https" : "http"}://${LISTEN.host === "0.0.0.0" || LISTEN.host === "::" ? "127.0.0.1" : LISTEN.host}:${LISTEN.port}`;
 // data/runtime.json: where it answers right now (bin/aegis prints these)

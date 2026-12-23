@@ -100,9 +100,11 @@ import { execFile, execFileSync } from "node:child_process";
 import { join, dirname, sep, extname } from "node:path";
 // raw TCP and UDP: relay/l4.mjs is inlined in place of this line when the agent is shipped (burrow/relaylink.mjs agentCode)
 import { L4Edge } from "./l4.mjs";
+// the pages a visitor may get, inlined the same way
+import { errorPage, pagePolicy, deviceName, isPhone, traceId, TRACE_RE, PAGE_JS, PAGE_CSS } from "./pages.mjs";
 
-export const VERSION = "1.9.0";
-export const FEATURES = ["zones", "update", "edge", "fleet", "standby", "clock", "ports", "manual", "l4"];
+export const VERSION = "1.10.0";
+export const FEATURES = ["zones", "update", "edge", "fleet", "standby", "clock", "ports", "manual", "l4", "trace"];
 export const STANDBY_LIMITS = { files: 2000, bytes: 50 * 1024 * 1024 };
 const SUFFIX_RE = /^(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\.[a-z]{2,63}$/;
 const CONFIG = process.env.AEGIS_RELAY_CONFIG || "/etc/aegis-relay/config.json";
@@ -129,21 +131,20 @@ export function verify(key, header, { host, ip, method, url }, now = Date.now())
 
 // ------------------------------------------------------------------ the pages a visitor may get instead
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-// kind "checking" (a scan is on its way; it reloads by itself) or "blocked"
-export function visitorPage(kind, { ip = "", retry = 2 } = {}) {
+export const PAGE_CSP = pagePolicy(createHash("sha256").update(PAGE_JS).digest("base64"));
+export const visitorStep = (ua) => ({ icon: isPhone(ua) ? "phone" : "device", name: "You", sub: deviceName(ua), state: "ok" });
+export const pageHeaders = (code) => ({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Aegis-Page": code, "Content-Security-Policy": PAGE_CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin" });
+// kind "checking" (a scan is on its way; it goes on by itself) or "blocked". The door
+// that did it: the relay here, or the gate when it shows this page itself.
+export function visitorPage(kind, { ip = "", retry = 2, host = "", ua = "", trace = "", door = { icon: "relay", name: "Public relay" }, before = [], after = null } = {}) {
   const checking = kind === "checking";
-  const title = checking ? "Checking your connection" : "Access blocked";
-  const text = checking
-    ? "This site checks every new visitor's address before letting it through. Yours is being checked right now; this page reloads by itself in a moment."
-    : "This site's protection blocked your address. If you think that's a mistake, tell the site's owner the address and time below.";
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${checking ? `<meta http-equiv="refresh" content="${Number(retry) || 2}">` : ""}<meta name="robots" content="noindex"><title>${title}</title>
-<style>:root{color-scheme:dark}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#030304;color:#e8eaed;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;box-sizing:border-box}
-.c{max-width:420px;width:100%;padding:28px 28px 22px;border:1px solid rgba(255,255,255,.1);border-radius:18px;background:#0f1012;box-sizing:border-box}
-.i{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;margin-bottom:16px;border:1px solid ${checking ? "rgba(122,167,255,.35);background:rgba(122,167,255,.08);color:#7aa7ff" : "rgba(255,90,82,.35);background:rgba(255,90,82,.08);color:#ff5a52"}}
-.i svg{width:22px;height:22px}${checking ? ".i svg{animation:s 1.1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}" : ""}
-h1{font-size:18px;margin:0 0 6px;letter-spacing:-.01em}p{margin:0;color:#8a8f97}dl{margin:18px 0 0;padding-top:14px;border-top:1px solid rgba(255,255,255,.08);display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font:12px ui-monospace,Menlo,Consolas,monospace;color:#8a8f97}dt{color:#555a62}dd{margin:0;overflow-wrap:anywhere}</style></head>
-<body><main class="c"><div class="i">${checking ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>'}</div>
-<h1>${title}</h1><p>${text}</p><dl><dt>Address</dt><dd>${esc(ip)}</dd><dt>Time</dt><dd>${new Date().toISOString().replace("T", " ").slice(0, 19)} UTC</dd></dl></main></body></html>`;
+  return errorPage({ host, trace, code: checking ? "CHECKING" : "BLOCKED", again: false, auto: checking ? Number(retry) || 2 : 0,
+    title: checking ? "Checking your connection" : "Access blocked",
+    text: checking ? "This site looks up every new visitor's address before letting them in. It takes a moment, and this page goes on by itself."
+      : "This site's protection turned your address away. If that's a mistake, send the site's owner the details below.",
+    facts: [["Your address", ip]],
+    way: [visitorStep(ua), ...before, { ...door, state: checking ? "wait" : "bad", sub: checking ? "Checking your address" : "Turned you away" },
+      ...(after || [{ icon: "home", name: "Home server" }, { icon: "app", name: "The site" }]).map((x) => ({ ...x, sub: checking ? "Next" : "Not reached", state: "off" }))] });
 }
 
 // ------------------------------------------------------------------ standby (1.5+)
@@ -174,24 +175,16 @@ const MIME = { ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=
   ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".pdf": "application/pdf",
   ".wasm": "application/wasm", ".webmanifest": "application/manifest+json", ".csv": "text/csv; charset=utf-8" };
 export const mimeOf = (p) => MIME[extname(p).toLowerCase()] || "application/octet-stream";
-const STANDBY_CSS = `:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--line:rgba(0,0,0,.1);--text:#16181d;--muted:#5b616b;--accent:#2f6fe0}
-@media (prefers-color-scheme:dark){:root{--bg:#0b0c0e;--card:#141518;--line:rgba(255,255,255,.1);--text:#e8eaed;--muted:#9aa0a8;--accent:#7aa7ff}}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;padding:20px;box-sizing:border-box}
-main{max-width:520px;width:100%;padding:32px 30px 26px;border:1px solid var(--line);border-radius:18px;background:var(--card);box-sizing:border-box}
-h1{font-size:22px;line-height:1.3;margin:0 0 10px;letter-spacing:-.01em}p{margin:0 0 12px;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere}
-small{display:block;margin-top:18px;color:var(--muted);font-size:12.5px}`;
-// kind "page": the owner's words, and back home by itself every 30 seconds
+// kind "page": the owner's words, and back home by itself
 export function standbyPage({ title, message } = {}) {
-  const t = esc(title || "Back soon");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30"><meta name="robots" content="noindex"><title>${t}</title><style>${STANDBY_CSS}</style></head>
-<body><main><h1>${t}</h1><p>${esc(message || "This site is taking a short break. This page checks again by itself every 30 seconds.")}</p><small>This page reloads by itself every 30 seconds.</small></main></body></html>`;
+  return errorPage({ code: "ON-A-BREAK", title: title || "Back soon", text: String(message || "This site is taking a short break.").split(/\n+/), auto: 30 });
 }
 export function unlockPage({ error = "", next = "/" } = {}) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Password</title><style>${STANDBY_CSS}
-form{display:grid;gap:10px;margin-top:6px}input{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--text)}
-button{font:inherit;font-weight:600;padding:10px 12px;border-radius:10px;border:0;background:var(--accent);color:#fff;cursor:pointer}.e{color:#e5484d;font-size:14px;min-height:1.2em;margin:0}</style></head>
-<body><main><h1>This site has a password</h1><p>Type it to go on.</p><form method="post" action="/__aegis_standby/unlock"><input type="hidden" name="next" value="${esc(next)}">
-<input type="password" name="password" autocomplete="current-password" autofocus required aria-label="Password"><p class="e" role="alert">${esc(error)}</p><button>Open</button></form></main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Password</title><style>${PAGE_CSS}
+form{margin:24px 0 10px;display:grid;gap:12px}input{width:100%;height:48px;padding:0 15px;border:1px solid var(--line2);border-radius:12px;background:var(--page);color:var(--t);font:16px inherit;font-family:inherit}input:focus{outline:none;border-color:var(--t2)}
+.b.p{height:48px;justify-content:center}.e{color:var(--bad);font-size:14px;min-height:1.5em}</style></head>
+<body><main class="c solo"><div class="m" style="padding-bottom:30px"><h1>This site has a password</h1><p class="lead">Type it to go on.</p><form method="post" action="/__aegis_standby/unlock"><input type="hidden" name="next" value="${esc(next)}">
+<input type="password" name="password" autocomplete="current-password" autofocus required aria-label="Password"><button class="b p">Open</button></form><p class="e" role="alert">${esc(error)}</p></div></main></body></html>`;
 }
 
 // ------------------------------------------------------------------ the agent
@@ -265,6 +258,7 @@ export function startAgent(cfg, { log = (...a) => console.log(new Date().toISOSt
     h.host = host;
     h["x-aegis-relay-ip"] = ip;
     h["x-aegis-relay"] = sign(key, { host, ip, method: req.method, url: req.url });
+    h["x-aegis-relay-trace"] = req.aegisTrace;
     return h;
   };
   // public tunnels, checked here first (POST /edge)
@@ -289,13 +283,42 @@ export function startAgent(cfg, { log = (...a) => console.log(new Date().toISOSt
     if (edge.on && edge.hosts.has(host) && !edge.cleared.has(ip)) { stats.edgeChecks++; scanPing(ip); return "checking"; }
     return null;
   };
-  const turnAway = (res, kind, ip) => {
-    res.writeHead(403, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...(kind === "checking" ? { "Retry-After": "2" } : {}) });
-    res.end(visitorPage(kind, { ip }));
+  // the visits that ended here (home never saw them), for your Aegis to look up by ID: GET /trace?id=
+  const traces = new Map();
+  const noted = (req, host, ip, status, code, why = "") => {
+    if (req.method === "HEAD") return;                                  // the page's own "is it back?"
+    traces.set(req.aegisTrace, { id: req.aegisTrace, t: Date.now(), ip, host, method: req.method, path: String(req.url || "").split("?")[0].slice(0, 200), status, code, why, stop: "relay", via: "relay", ua: String(req.headers["user-agent"] || "").slice(0, 160) });
+    if (traces.size > 2000) traces.delete(traces.keys().next().value);
   };
-  const offline = (res) => {
-    res.writeHead(502, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Aegis-Relay": "home-offline" });
-    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Not connected</title><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0b0c0e;color:#e8eaed;font:15px system-ui,sans-serif"><div style="max-width:380px;padding:24px"><h1 style="font-size:18px">The home end isn\'t connected</h1><p style="color:#8a8f97">This relay is up, but the Aegis it carries isn\'t connected to it right now. Try again in a minute.</p></div>');
+  // a page for a person, a line of JSON for anything else
+  const troubled = (req, res, status, o, extra = {}) => {
+    const head = { ...pageHeaders(o.code), "X-Aegis-Trace": req.aegisTrace, ...extra };
+    if (/text\/html/.test(req.headers.accept || "")) { res.writeHead(status, head); return res.end(req.method === "HEAD" ? undefined : o.page || errorPage({ trace: req.aegisTrace, ...o })); }
+    res.writeHead(status, { ...head, "Content-Type": "application/json" });
+    res.end(req.method === "HEAD" ? undefined : JSON.stringify({ error: o.title, code: o.code, trace: req.aegisTrace }));
+  };
+  const turnAway = (req, res, kind, host, ip) => {
+    const code = kind === "checking" ? "CHECKING" : "BLOCKED";
+    if (kind !== "checking") noted(req, host, ip, 403, code, "this address is on the ban list");
+    troubled(req, res, 403, { code, title: kind === "checking" ? "Checking your connection" : "Access blocked", page: visitorPage(kind, { ip, host, ua: req.headers["user-agent"], trace: req.aegisTrace }) }, kind === "checking" ? { "Retry-After": "2" } : {});
+  };
+  // home didn't answer. Refused: the link's own port is closed, so home isn't connected at all.
+  // Cut off: the link is there, but no Aegis behind it (it's restarting). Else: too slow.
+  let down = null;                                                     // {since, code}: said once in the log, and on the page
+  const homeBack = () => { if (down) { log(`home answers again, after ${Math.max(1, Math.round((Date.now() - down.since) / 1000))} s (${down.code})`); down = null; } };
+  const offline = (req, res, host, ip, e) => {
+    const c = String(e?.code || e?.message || ""), kind = c === "ECONNREFUSED" ? "HOME-OFFLINE" : /timeout|ETIMEDOUT/i.test(c) ? "HOME-SLOW" : "HOME-NOT-ANSWERING";
+    if (kind !== "HOME-SLOW" && !down) { down = { since: Date.now(), code: kind }; log(`home doesn't answer: ${kind} (${c})`); }
+    const since = down && kind !== "HOME-SLOW" ? down.since : 0;
+    const P = {
+      "HOME-OFFLINE": ["The home server isn't connected", "This site runs on its owner's own server, and that server isn't connected to the internet side right now. Nothing is wrong on your side.", since ? "Not connected since" : "Not connected"],
+      "HOME-NOT-ANSWERING": ["The home server isn't answering", "The server behind this site is connected, but it isn't answering. It's most likely restarting, which takes a few seconds. Nothing is wrong on your side.", since ? "Not answering since" : "Not answering"],
+      "HOME-SLOW": ["This took too long", "The server behind this site didn't answer in time. Nothing is wrong on your side.", "No answer in time"],
+    }[kind];
+    noted(req, host, ip, kind === "HOME-SLOW" ? 504 : 502, kind, `the link to home: ${c || "no answer"}`);
+    troubled(req, res, kind === "HOME-SLOW" ? 504 : 502, { code: kind, title: P[0], text: P[1], host, auto: 6, facts: since ? [["Down since", { t: since, ago: true }]] : [],
+      way: [visitorStep(req.headers["user-agent"]), { icon: "relay", name: "Public relay", sub: "Working", state: "ok" }, { icon: "home", name: "Home server", sub: P[2], state: "bad", ...(since ? { since } : {}) }, { icon: "app", name: "The site", sub: "Not reached", state: "off" }] },
+      { "X-Aegis-Relay": "home-offline", "Retry-After": "10" });
   };
 
   // ---------------- standby: the stand-ins, on disk and in memory
@@ -391,8 +414,9 @@ export function startAgent(cfg, { log = (...a) => console.log(new Date().toISOSt
         && /^(127\.|::1$)/.test(String(req.socket.remoteAddress || "").replace(/^::ffff:/, ""))) return answerAsk(req, res);
     const host = hostFrom(req), ip = visitor(req);
     if (!host || !ip) { stats.refused++; res.writeHead(421, { "Content-Type": "text/plain" }); return res.end("Misdirected request"); }
+    req.aegisTrace = traceId(randomBytes(8));
     const stop = edgeStop(req, host, ip);
-    if (stop) return turnAway(res, stop, ip);
+    if (stop) return turnAway(req, res, stop, host, ip);
     const sb = aliases.get(host) || null;
     if (sb) {
       if (req.url.startsWith("/__aegis_standby/")) {
@@ -421,20 +445,20 @@ export function startAgent(cfg, { log = (...a) => console.log(new Date().toISOSt
       // home answers, but only to say it can't: the stand-in, before anything is written
       if (sb && [502, 503, 504].includes(upRes.statusCode)) { upRes.resume(); return standIn(); }
       settled = true; piping = true;
-      stats.lastOk = Date.now();
+      stats.lastOk = Date.now(); homeBack();
       res.writeHead(upRes.statusCode, upRes.headers);
       upRes.pipe(res);
     });
     // with a stand-in, home gets STANDBY_WAIT to start answering (not 120 s)
     const wait = sb ? setTimeout(() => { up.destroy(new Error("timeout")); standIn(); }, STANDBY_WAIT) : null;
     up.on("timeout", () => up.destroy(new Error("timeout")));
-    up.on("error", () => {
+    up.on("error", (e) => {
       clearTimeout(wait);
       if (settled) { if (piping && !res.writableEnded) res.destroy(); return; }       // the stand-in's own response is left alone
       stats.upstreamErrors++;
       if (sb) return standIn();
       settled = true;
-      if (!res.headersSent) offline(res); else res.destroy();
+      if (!res.headersSent) offline(req, res, host, ip, e); else res.destroy();
     });
     req.pipe(up);
   }
@@ -836,6 +860,10 @@ ${tls === "" ? "\t\ton_demand\n" : ""}		protocols tls1.3
                           edge: { on: edge.on, epoch: edge.epoch, hosts: edge.hosts.size, cleared: edge.cleared.size, banned: edge.banned.size },
                           standby: { sites: sites.size }, ports: portsView(),
                           l4: { home: l4.home.state, listeners: l4.listeners.size } });
+    }
+    if (req.method === "GET" && req.url.startsWith("/trace?id=")) {
+      const id = req.url.slice(10);
+      return reply(200, { trace: TRACE_RE.test(id) ? traces.get(id) || null : null });
     }
     const su = new URL(req.url, "http://agent");
     const sm = /^\/standby(?:\/([^/]+))?(\/file|\/commit)?$/.exec(su.pathname);

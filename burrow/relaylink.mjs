@@ -57,28 +57,33 @@ import { hostname } from "node:os";
 import { isIP } from "node:net";
 import { randomBytes, X509Certificate } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { sign, verify, visitorPage, previewToken, VERSION as AGENT_VERSION } from "../relay/agent.mjs";
+import { sign, verify, visitorPage, visitorStep, pageHeaders, previewToken, VERSION as AGENT_VERSION } from "../relay/agent.mjs";
+import { TRACE_RE } from "../relay/pages.mjs";
 import { dialAgent } from "./l4.mjs";
 
-export { sign, verify, visitorPage, previewToken, AGENT_VERSION };
+export { sign, verify, visitorPage, visitorStep, pageHeaders, previewToken, AGENT_VERSION };
 const newer = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
 const AGENT_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "relay", "agent.mjs");
 const L4_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "relay", "l4.mjs");
-const L4_IMPORT = /^import \{[^}\n]*\} from "\.\/l4\.mjs";\n/m;
+// the files of its own that relay/agent.mjs imports, each written into the shipped agent in its import's place
+const PARTS = ["l4", "pages"].map((n) => ({ n, file: n === "l4" ? L4_FILE : join(dirname(L4_FILE), `${n}.mjs`), re: new RegExp(`^import \\{[^}\\n]*\\} from "\\./${n}\\.mjs";\\n`, "m") }));
 
-// The agent as it's shipped: relay/agent.mjs with relay/l4.mjs in place of its
-// import, so it stays one file (the installer writes one, and /update takes one).
+// The agent as it's shipped: relay/agent.mjs with relay/l4.mjs and relay/pages.mjs in
+// place of their imports, so it stays one file (the installer writes one, and /update takes one).
 // Its exports stay exports, and its own imports are legal where they land (an
 // import is hoisted from anywhere at a module's top level). It must parse as it
 // is: a name the two files share would not, and the agent refuses an update that
 // doesn't (node --check), so a clash costs an update, never a running relay.
 export function agentCode() {
-  const main = readFileSync(AGENT_FILE, "utf8");
-  if (main.match(new RegExp(L4_IMPORT.source, "gm"))?.length !== 1) throw new Error("relay/agent.mjs should import relay/l4.mjs exactly once");
-  if (/from "\.\//.test(main.replace(L4_IMPORT, ""))) throw new Error("relay/agent.mjs imports another file of its own: the shipped agent is one file");
-  const l4 = readFileSync(L4_FILE, "utf8");
-  if (/from "\.\.?\//.test(l4)) throw new Error("relay/l4.mjs must not import files of its own");
-  return main.replace(L4_IMPORT, () => `// ---------------- relay/l4.mjs, inlined (burrow/relaylink.mjs agentCode) ----------------\n${l4.trimEnd()}\n// ---------------- end of relay/l4.mjs ----------------\n`);
+  let out = readFileSync(AGENT_FILE, "utf8");
+  for (const { n, re } of PARTS) if (out.match(new RegExp(re.source, "gm"))?.length !== 1) throw new Error(`relay/agent.mjs should import relay/${n}.mjs exactly once`);
+  if (/from "\.\//.test(PARTS.reduce((t, p) => t.replace(p.re, ""), out))) throw new Error("relay/agent.mjs imports another file of its own: the shipped agent is one file");
+  for (const { n, file, re } of PARTS) {
+    const part = readFileSync(file, "utf8");
+    if (/from "\.\.?\//.test(part)) throw new Error(`relay/${n}.mjs must not import files of its own`);
+    out = out.replace(re, () => `// ---------------- relay/${n}.mjs, inlined (burrow/relaylink.mjs agentCode) ----------------\n${part.trimEnd()}\n// ---------------- end of relay/${n}.mjs ----------------\n`);
+  }
+  return out;
 }
 const TOKEN_MS = 30 * 60e3;
 const HOST_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
@@ -258,6 +263,11 @@ export class RelayLink {
       if (e.status === 401 && this.skew !== was) return this.controlOnce(method, path, body, timeout);
       throw e;
     }
+  }
+  // a visit that ended on the VPS (home never saw it), by its trace ID -> what the agent noted, or null
+  async trace(id) {
+    if (!TRACE_RE.test(id) || this.link.state !== "up" || !this.can("trace")) return null;
+    return (await this.control("GET", `/trace?id=${id}`, null, 5000)).trace || null;
   }
   controlOnce(method, path, body, timeout) {
     return new Promise((resolve, reject) => {

@@ -1,162 +1,164 @@
-/* Aegis: the sign-in and first-run card. Black room, one raised surface, white accents. */
+/* The sign-in, a tunnel's own password, and the first run: one card, two halves.
+   Left, the form. Right, the way in: your device, the seal, the gate, and where
+   you're going; it lights up as each step really happens (client/login-entry.js).
+   Same colours and parts as the error pages (relay/pages.mjs). */
+@font-face { font-family: "Inter Gate"; src: url("/__gate/fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
   color-scheme: dark;
-  --bg: #030304;
-  --card: #101113;
-  --card-2: #0c0d0f;
-  --field: #08090a;
-  --line: rgba(255,255,255,.07);
-  --line-2: rgba(255,255,255,.11);
-  --line-hi: rgba(255,255,255,.28);
-  --text: #eceef0;
-  --muted: #8a8f97;
-  --faint: #555a62;
-  --ok: #3ddc97;
-  --err: #ff5a52;
-  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --page: #131416; --side: #0e0f11; --card: #1a1b1e; --up: #27282c; --field: #131416;
+  --line: rgba(236,240,250,.07); --line2: rgba(236,240,250,.13); --line3: rgba(236,240,250,.3);
+  --t: #f2f3f5; --t2: #b9bcc3; --t3: #888c95; --ok: #67cc8c; --warn: #e6b262; --bad: #f47d70;
+  --metal: linear-gradient(#fbfbfd, #a4a8b2); --ink: #101114; --ease: cubic-bezier(.22,1,.36,1);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --page: #f5f6f7; --side: #f5f6f7; --card: #fff; --up: #eceef1; --field: #fff;
+    --line: rgba(16,18,24,.085); --line2: rgba(16,18,24,.16); --line3: rgba(16,18,24,.42);
+    --t: #121317; --t2: #4b4e57; --t3: #696d76; --ok: #1d8a4c; --warn: #94620c; --bad: #c8392b;
+    --metal: linear-gradient(#3f424b, #0a0b0e); --ink: #fff;
+  }
 }
 * { box-sizing: border-box; margin: 0; }
-html, body { height: 100%; }
-::selection { background: #3a3d42; color: #fff; }
 body {
-  position: relative; display: grid; place-items: center; padding: 16px; overflow: hidden;
-  background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans);
-  -webkit-font-smoothing: antialiased;
+  min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px;
+  background: var(--page); color: var(--t); -webkit-font-smoothing: antialiased;
+  font: 15px/1.55 "Inter Gate", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
-/* faint grid + soft light behind the card */
-body::before {
-  content: ""; position: fixed; inset: 0; pointer-events: none;
-  background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
-  background-size: 44px 44px; background-position: center;
-  mask-image: radial-gradient(circle at 50% 50%, #000 0, transparent 62%);
-  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 0, transparent 62%);
-}
-body::after {
-  content: ""; position: fixed; left: 50%; top: 50%; width: 720px; height: 720px; transform: translate(-50%, -50%);
-  pointer-events: none; background: radial-gradient(closest-side, rgba(255,255,255,.055), transparent);
-}
+svg { display: block; flex: none; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--t3); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+[hidden] { display: none !important; }
 
 main {
-  position: relative; z-index: 1; width: 100%; max-width: 380px;
-  padding: 30px 30px 0; border-radius: 18px;
-  background: linear-gradient(180deg, var(--card), var(--card-2));
-  border: 1px solid var(--line-2);
-  box-shadow:
-    0 1px 0 rgba(255,255,255,.07) inset,
-    0 0 0 1px rgba(0,0,0,.6),
-    0 30px 80px -20px rgba(0,0,0,.9),
-    0 0 120px -40px rgba(255,255,255,.12);
-}
-main::before {
-  content: ""; position: absolute; left: 24px; right: 24px; top: -1px; height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(255,255,255,.45), transparent);
+  width: 100%; max-width: 900px; min-height: 560px; display: grid; grid-template-columns: minmax(0, 1fr) 372px;
+  border: 1px solid var(--line2); border-radius: 26px; background: var(--card); overflow: hidden;
 }
 
-.mark { display: flex; align-items: center; gap: 12px; margin-bottom: 26px; }
-.shield { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 11px;
-          background: #17181b; border: 1px solid var(--line-2); box-shadow: 0 1px 0 rgba(255,255,255,.06) inset; transition: border-color .3s; }
-.shield svg { width: 19px; height: 19px; color: #c9ccd1; transition: color .3s; }
-.mark-t { display: grid; gap: 2px; }
-.mark-t b { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
-.mark-t span { font: 500 10px/1 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--faint); }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: #34373c; margin-left: auto; align-self: flex-start; margin-top: 6px; transition: background .3s, box-shadow .3s; }
+/* ---- the form's half ---- */
+.in { padding: 36px 44px 30px; display: flex; flex-direction: column; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand img { width: 38px; height: 38px; }
+.brand b { display: block; font-size: 15px; font-weight: 600; line-height: 1.3; }
+.brand span { display: block; font-size: 13px; line-height: 1.35; color: var(--t3); }
+.body { margin: auto 0; padding: 30px 0 24px; width: 100%; }
+h1 { font-size: 31px; line-height: 1.16; font-weight: 600; letter-spacing: -.026em; text-wrap: balance; }
+.to { margin-top: 8px; text-wrap: pretty; color: var(--t2); overflow-wrap: anywhere; }
+.to b { font-weight: 560; color: var(--t); }
+form { margin-top: 24px; }
 
-.field { position: relative; margin-bottom: 10px; }
+.field { position: relative; margin-bottom: 12px; }
+.field label { display: block; margin: 0 0 6px 2px; font-size: 13.5px; font-weight: 520; color: var(--t2); }
 input {
-  width: 100%; height: 46px; padding: 0 14px;
-  background: var(--field); color: var(--text);
-  border: 1px solid var(--line-2); border-radius: 10px;
-  font: 14px var(--sans); letter-spacing: .01em;
-  box-shadow: 0 1px 2px rgba(0,0,0,.4) inset;
+  width: 100%; height: 48px; padding: 0 15px; border: 1px solid var(--line2); border-radius: 12px;
+  background: var(--field); color: var(--t); font: 16px "Inter Gate", Inter, system-ui, sans-serif;
   transition: border-color .15s, box-shadow .15s;
 }
-input::placeholder { color: #50545b; }
-input:hover { border-color: rgba(255,255,255,.16); }
-input:focus { outline: none; border-color: var(--line-hi); box-shadow: 0 1px 2px rgba(0,0,0,.4) inset, 0 0 0 3px rgba(255,255,255,.06); }
-input:-webkit-autofill { -webkit-text-fill-color: var(--text); -webkit-box-shadow: 0 0 0 40px var(--field) inset; caret-color: var(--text); }
-#password { padding-right: 44px; letter-spacing: .08em; }
-#password::placeholder { letter-spacing: .01em; }
-
+input:hover { border-color: var(--line3); }
+input:focus { outline: none; border-color: var(--t2); box-shadow: 0 0 0 3px var(--line); }
+input:-webkit-autofill { -webkit-text-fill-color: var(--t); -webkit-box-shadow: 0 0 0 40px var(--field) inset; caret-color: var(--t); }
+body[data-state=err] input[aria-invalid=true] { border-color: var(--bad); }
+#password, #password2 { padding-right: 50px; }
 .peek {
-  position: absolute; right: 6px; top: 7px; width: 32px; height: 32px;
-  display: grid; place-items: center; border: 0; border-radius: 7px;
-  background: transparent; color: #5d6168; cursor: pointer; transition: color .15s, background .15s;
+  position: absolute; right: 6px; bottom: 6px; width: 36px; height: 36px; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: none; color: var(--t3); cursor: pointer; transition: color .15s, background .15s;
 }
-.peek:hover, .peek:focus-visible { color: var(--text); background: rgba(255,255,255,.05); outline: none; }
-.peek svg { width: 16px; height: 16px; }
-.peek .off { display: none; }
-.peek[aria-pressed="true"] .on { display: none; }
-.peek[aria-pressed="true"] .off { display: block; }
+.peek:hover { color: var(--t); background: var(--up); }
+.peek svg { width: 19px; height: 19px; }
+.peek .off, .peek[aria-pressed=true] .on { display: none; }
+.peek[aria-pressed=true] .off { display: block; }
 
-.caps { height: 0; overflow: hidden; font: 11px var(--mono); color: #c9a54a; transition: height .15s; }
-.caps.show { height: 18px; }
+/* someone who signed in here before: their name is there already */
+.who { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 14px 10px 10px; border: 1px solid var(--line2); border-radius: 16px; }
+.who i { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--metal); color: var(--ink); font-style: normal; font-weight: 620; font-size: 16px; text-transform: uppercase; }
+.who b { flex: 1; min-width: 0; font-weight: 580; overflow: hidden; text-overflow: ellipsis; }
+.who button { border: 0; background: none; color: var(--t3); font: 13.5px "Inter Gate", Inter, system-ui, sans-serif; cursor: pointer; padding: 8px 2px; text-decoration: underline; text-underline-offset: 3px; }
+.who button:hover { color: var(--t); }
 
 button[type=submit] {
-  position: relative; width: 100%; height: 46px; margin-top: 8px;
-  border: 0; border-radius: 10px; background: #f1f2f3; color: #000;
-  font: 600 14px var(--sans); letter-spacing: .01em; cursor: pointer;
-  box-shadow: 0 1px 0 rgba(255,255,255,.6) inset, 0 8px 24px -10px rgba(255,255,255,.35);
-  transition: background .15s, transform .05s, box-shadow .15s;
+  width: 100%; height: 48px; margin-top: 8px; border: 0; border-radius: 99px; background: var(--metal); color: var(--ink);
+  font: 600 15.5px "Inter Gate", Inter, system-ui, sans-serif; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 10px;
+  transition: transform .15s var(--ease), filter .15s;
 }
-button[type=submit]:hover { background: #fff; box-shadow: 0 1px 0 rgba(255,255,255,.6) inset, 0 10px 30px -10px rgba(255,255,255,.5); }
-button[type=submit]:active { transform: translateY(1px); }
-button[type=submit]:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
-button[type=submit]:disabled { background: #1d1f22; color: #6b7078; box-shadow: none; cursor: default; }
-.spin { display: none; width: 15px; height: 15px; margin: 0 auto; border: 1.5px solid #3a3d42; border-top-color: #c9ccd1; border-radius: 50%; animation: spin .7s linear infinite; }
-
-.alt { margin: 4px 0 0; font-size: 12px; color: var(--muted); text-align: center; }
-.alt a { color: inherit; text-underline-offset: 3px; }
-.alt a:hover { color: #e8eaed; }
-#msg { min-height: 20px; margin-top: 12px; font: 12px var(--mono); color: var(--muted); }
-
-footer {
-  margin: 14px -30px 0; padding: 14px 30px 16px; border-top: 1px solid var(--line);
-  border-radius: 0 0 18px 18px; background: rgba(0,0,0,.28);
-  display: flex; flex-wrap: wrap; gap: 4px 10px; font: 10.5px/1.6 var(--mono); color: var(--faint);
-}
-footer b { font-weight: 500; color: #7d828a; }
-
-/* states */
-body[data-state=busy] .dot { background: #c9ccd1; animation: pulse 1s ease-in-out infinite; }
-body[data-state=busy] button .label { display: none; }
+button[type=submit]:hover { filter: brightness(1.06); }
+button[type=submit]:active { transform: scale(.98); }
+button[type=submit]:disabled { cursor: default; filter: none; }
+body[data-state=wait] button[type=submit] { background: var(--up); color: var(--t3); }
+:is(button, a):focus-visible { outline: 2px solid var(--t); outline-offset: 3px; }
+.spin { display: none; width: 17px; height: 17px; border: 2.2px solid; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
 body[data-state=busy] .spin { display: block; }
-body[data-state=ok] .dot { background: var(--ok); box-shadow: 0 0 12px var(--ok); }
-body[data-state=ok] .shield { border-color: rgba(61,220,151,.45); }
-body[data-state=ok] .shield svg { color: var(--ok); }
-body[data-state=ok] #msg { color: var(--ok); }
-body[data-state=err] .dot { background: var(--err); box-shadow: 0 0 12px rgba(255,90,82,.7); }
-body[data-state=err] #msg { color: var(--err); }
-body[data-state=err] main { animation: shake .35s; }
 
-@keyframes spin { to { transform: rotate(360deg); } }
-@keyframes pulse { 50% { opacity: .25; } }
-@keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
-@media (max-width: 420px) { main { padding: 24px 22px 0; } footer { margin: 12px -22px 0; padding: 12px 22px 14px; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+.caps { height: 0; overflow: hidden; font-size: 13.5px; color: var(--warn); transition: height .2s var(--ease); }
+.caps.show { height: 24px; }
 
-.lede { margin: -12px 0 18px; color: var(--muted); font-size: 13px; }
-.lede b { color: var(--text); font-weight: 500; }
-.mark .logo { width: 40px; height: 40px; flex: none; border-radius: 11px; }
+/* what went wrong, and what now: a title and a line under it */
+#msg { display: grid; grid-template-columns: 20px 1fr; gap: 0 11px; margin-top: 16px; padding: 13px 15px; border-radius: 14px; background: var(--field); border: 1px solid var(--line2); font-size: 14px; line-height: 1.45; }
+#msg:empty { display: none; }
+/* the message has its place already, so nothing on the page moves when one comes */
+#msg[data-idle] { min-height: 70px; align-content: center; }
+#msg[data-idle]:empty { display: block; align-content: start; padding: 0 2px; border-color: transparent; background: none; font-size: 13.5px; color: var(--t3); animation: none; }
+#msg[data-idle]:empty::before { content: attr(data-idle); }
+body[data-mode=unlock] .body { position: relative; } body[data-mode=unlock] #msg { position: absolute; inset: 100% 0 auto; margin-top: -8px; }
+#msg svg { width: 20px; height: 20px; color: var(--bad); }
+#msg b { font-weight: 580; }
+#msg span { grid-column: 2; color: var(--t2); font-variant-numeric: tabular-nums; }
+body[data-state=wait] #msg svg { color: var(--warn); }
+body[data-state=err] #msg { animation: nudge .4s var(--ease); }
 
-/* single sign-on: a button per provider above the password (aegis/sso.mjs) */
-.sso { display: grid; gap: 8px; margin-bottom: 14px; }
-.sso-btn {
-  display: flex; align-items: center; justify-content: center; gap: 10px; height: 44px; padding: 0 14px;
-  border: 1px solid var(--line-2); border-radius: 10px; background: #15161a; color: var(--text);
-  font: 500 14px var(--sans); text-decoration: none; box-shadow: 0 1px 0 rgba(255,255,255,.05) inset;
-  transition: border-color .15s, background .15s;
-}
-.sso-btn:hover { background: #1b1c20; border-color: rgba(255,255,255,.2); }
-.sso-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.sso-btn svg { width: 18px; height: 18px; flex: none; }
-.sso-or { display: flex; align-items: center; gap: 10px; margin-top: 6px; font: 10.5px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
-.sso-or::before, .sso-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.alt { margin-top: 18px; font-size: 13.5px; color: var(--t3); }
+.alt a:hover { color: var(--t); }
+
+/* a button per sign-in provider, with its real logo (aegis/sso.mjs) */
+.sso { display: grid; gap: 9px; margin-top: 24px; }
+.sso-btn { height: 48px; padding: 0 18px; border: 1px solid var(--line2); border-radius: 99px; display: flex; align-items: center; justify-content: center; gap: 11px; font-weight: 560; text-decoration: none; transition: background .15s, transform .15s var(--ease); }
+.sso-btn:hover { background: var(--up); }
+.sso-btn:active { transform: scale(.98); }
+.sso-btn svg, .sso-btn img { width: 20px; height: 20px; flex: none; }
+.sso-or { display: flex; align-items: center; gap: 14px; margin: 11px 0 -8px; font-size: 13.5px; color: var(--t3); }
+.sso-or::before, .sso-or::after { content: ""; flex: 1; height: 1px; background: var(--line2); }
 body[data-sso-only] #f { display: none; }
 
-/* the landscape behind the sign-in (public/bg/nature.svg), the card as frosted glass over it */
-body::before { mask-image: none; -webkit-mask-image: none; background-size: cover; background-position: center 62%;
-  background-image: linear-gradient(180deg, rgba(3,4,8,.3), rgba(3,4,8,.62)), url("/__gate/bg/nature.svg"); }
-body::after { display: none; }
-main { background: linear-gradient(180deg, rgba(16,17,19,.72), rgba(12,13,15,.8)); -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%); }
+/* ---- the way in ---- */
+.way { background: var(--side); border-left: 1px solid var(--line); padding: 36px 30px; display: flex; flex-direction: column; justify-content: center; }
+.way ol { list-style: none; padding: 0; }
+.s { position: relative; display: grid; grid-template-columns: 46px 1fr; gap: 16px; padding-bottom: 36px; }
+.s:last-child { padding-bottom: 0; }
+.s > i { position: relative; z-index: 1; width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: var(--side); border: 1px solid var(--line2); color: var(--t3); transition: color .3s, border-color .3s, background .3s; }
+.s > i svg { width: 21px; height: 21px; }
+.s:not(:last-child)::before, .s:not(:last-child)::after { content: ""; position: absolute; left: 22px; top: 46px; bottom: 0; width: 2px; }
+.s:not(:last-child)::before { background: repeating-linear-gradient(var(--line2) 0 4px, transparent 4px 9px); }
+.s:not(:last-child)::after { background: var(--ok); transform: scaleY(0); transform-origin: top; transition: transform .35s var(--ease); }
+.s b { display: block; padding-top: 3px; font-size: 14.5px; font-weight: 580; line-height: 1.35; overflow-wrap: anywhere; }
+.s span { display: block; margin-top: 1px; font-size: 13.2px; line-height: 1.42; color: var(--t3); }
+.s u { position: absolute; right: -6px; bottom: -6px; width: 20px; height: 20px; border-radius: 50%; box-sizing: content-box; border: 3px solid var(--side); background: var(--ok); color: var(--side); display: grid; place-items: center; transform: scale(0); transition: transform .35s var(--ease), background .2s; }
+.s u svg { width: 15px; height: 15px; stroke-width: 2.6; }
+.s u .x { display: none; }
+.s.on > i { background: var(--card); color: var(--t); }
+.s.on u { transform: none; }
+.s.on.through::after { transform: none; }
+.s.now > i { background: var(--card); color: var(--t); border-color: var(--line3); }
+.s.now u { transform: none; background: var(--side); }
+.s.now u svg { display: none; }
+.s.now u::after { content: ""; width: 18px; height: 18px; border-radius: 50%; border: 2.4px solid var(--line2); border-top-color: var(--t); animation: spin .8s linear infinite; }
+.s.bad > i { background: var(--card); color: var(--bad); border-color: var(--bad); }
+.s.bad u { background: var(--bad); transform: none; }
+.s.bad u .x { display: block; } .s.bad u .v { display: none; }
+.s.bad span { color: var(--bad); }
+
+@keyframes spin { to { transform: rotate(1turn); } }
+@keyframes nudge { 20% { transform: translateX(-5px); } 55% { transform: translateX(3px); } }
+
+@media (max-width: 860px) {
+  main { grid-template-columns: 1fr; max-width: 520px; min-height: 0; }
+  .in { padding: 28px 28px 24px; } .body { padding: 28px 0 4px; }
+  body[data-mode=unlock] #msg { position: static; margin-top: 16px; } #msg[data-idle]:empty { min-height: 0; }
+  .way { border-left: 0; border-top: 1px solid var(--line); padding: 26px 28px; }
+  .s { padding-bottom: 20px; }
+  h1 { font-size: 28px; }
+}
+@media (max-width: 480px) {
+  body { padding: 0; place-items: stretch; background: var(--card); }
+  main { border: 0; border-radius: 0; min-height: 100vh; min-height: 100dvh; grid-template-rows: auto 1fr; }
+  .in { padding: 24px 22px 26px; } .way { padding: 26px 22px; justify-content: start; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01s !important; animation-iteration-count: 1 !important; transition: none !important; } }

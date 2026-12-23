@@ -96,6 +96,7 @@ import { Edge } from "./edge.mjs";
 import { WorkerFront } from "./workerfront.mjs";
 import { inspectClone, cloneKey, CLONE_HEADER } from "./clone.mjs";
 import { cleanL4, L4_NO_VPS, L4_NO_LOGIN, L4_LIMITS } from "./l4.mjs";
+import { appTrouble } from "./trouble.mjs";
 
 const MINUTES = 120;            // per-minute history kept
 const SECONDS = 90;             // per-second history for the live chart
@@ -1423,13 +1424,12 @@ export class TunnelManager {
     this.save();
   }
   cloneBack(t) { if (t.clone.lost) { t.clone.lost = null; this.save(); } }
-  lostPage(t) {
+  // what the gate shows for it (trouble, in proxy())
+  lostTrouble(t) {
     const why = t.clone.lost?.why === "login" ? "is behind its owner's Aegis login now, so it can't be cloned any more"
       : "has a new password. Whoever runs this clone can type it under Burrow to bring it back";
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not available</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#030304;color:#e8eaed;font:14px/1.5 system-ui,sans-serif}
-.c{max-width:440px;padding:28px}h1{font-size:18px;margin:0 0 8px}p{color:#9aa0a6;margin:0}</style></head>
-<body><div class="c"><h1>This clone is cut off</h1><p>The link it copies ${why}.</p></div></body></html>`;
+    return { code: "CLONE-CUT-OFF", title: "This clone is cut off", sub: "The original turned it away", text: `The link it copies ${why}.`,
+             owner: { text: `The original is <code>${t.clone.host.replace(/[<>&"]/g, "")}</code>.`, todo: [t.clone.lost?.why === "login" ? "Ask its owner to give it a password instead, or remove this clone." : "Type the new password on this tunnel under Burrow."] } };
   }
 
   upstreamHeaders(t, req, extra) {
@@ -1453,10 +1453,12 @@ export class TunnelManager {
   }
 
   // HTTP request to a tunnel host that is allowed through (auth done by caller)
-  proxy(port, req, res, { stripCookie }) {
+  // trouble(status, what): the gate's page (or JSON) for something that went wrong, as burrow/trouble.mjs puts it
+  proxy(port, req, res, { stripCookie, trouble }) {
+    trouble ||= (st, o) => { res.writeHead(st, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }); res.end(`${o.title}. ${o.text}\n`); };
     const t = this.get(port), rt = this.runtime(port);
     const c = this.client(rt, req);
-    if (t.blocked.includes(c.ip)) { res.writeHead(403, { "Content-Type": "text/plain" }); res.end("Blocked."); return; }
+    if (t.blocked.includes(c.ip)) return trouble(403, { code: "BLOCKED", stop: "gate", title: "Access blocked", sub: "Turned you away", text: "The owner of this site blocked your address. If that's a mistake, send them the details below.", ip: c.ip, again: false, why: "blocked on this tunnel" });
     const started = now();
     let inB = 0, outB = 0, done = false, status = 0;
     rt.inflight++; c.active++;
@@ -1480,8 +1482,7 @@ export class TunnelManager {
         if (locked === "password" || locked === "login") {
           this.cloneLost(t, locked);
           upRes.resume(); status = 502;
-          res.writeHead(502, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-          res.end(this.lostPage(t));
+          trouble(502, { ...this.lostTrouble(t), stop: "app", why: "the original turned the clone away" });
           return finish("original turned the clone away");
         }
         this.cloneBack(t);
@@ -1502,9 +1503,11 @@ export class TunnelManager {
     up.on("timeout", () => up.destroy(new Error("timeout")));
     up.on("error", (e) => {
       if (!res.headersSent) {
-        status = 502;
-        res.writeHead(502, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-        res.end(this.offlinePage(t, e.code || e.message));
+        const o = appTrouble(e, { scheme: t.scheme, host: t.targetHost, port: t.targetPort });
+        status = o.code === "APP-SLOW" ? 504 : 502;
+        // down since: when the health check first missed it (it looks every few seconds)
+        const since = rt.health.up === false ? rt.health.since : 0;
+        trouble(status, { ...o, stop: "app", since, auto: o.code === "APP-MISMATCH" || o.code === "APP-CERTIFICATE" ? 0 : 6, why: `${t.targetHost}:${t.targetPort}: ${e.code || e.message}` });
       } else res.destroy();
       finish(e.code || e.message);
     });
@@ -1550,14 +1553,6 @@ export class TunnelManager {
     up.on("response", (upRes) => { socket.end(`HTTP/1.1 ${upRes.statusCode} ${upRes.statusMessage}\r\n\r\n`); });
     up.on("error", () => socket.destroy());
     up.end();
-  }
-
-  offlinePage(t, why) {
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#030304;color:#e8eaed;font:14px/1.5 system-ui,sans-serif}
-.c{max-width:380px;padding:28px 30px;border:1px solid rgba(255,255,255,.1);border-radius:16px;background:#0f1012}
-h1{font-size:17px;margin:0 0 6px}p{margin:0;color:#8a8f97}code{font:12px ui-monospace,monospace;color:#c9ccd1}</style></head>
-<body><div class="c"><h1>Nothing is answering</h1><p>This tunnel is up, but <code>${t.targetHost}:${t.targetPort}</code> did not respond (<code>${String(why).replace(/[<>&]/g, "")}</code>).</p></div></body></html>`;
   }
 
   // ------------------------------------------------------------- target health

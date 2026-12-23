@@ -1,5 +1,5 @@
 // Settings: link a domain through Cloudflare, Termix, the login, connected apps.
-import { $, h, api, post, toast, ago, chrome, ICONS, UPD, updHero, verJump, runUpdate } from "./common.js";
+import { $, h, api, seal, post, toast, ago, chrome, ICONS, UPD, updHero, verJump, runUpdate } from "./common.js";
 import { themesBody, wireThemes } from "./themes.js";
 import { devBody, wireDev, refreshDev } from "./devkeys.js";
 import { ssoBody, wireSso } from "./sso.js";
@@ -866,7 +866,7 @@ function signinBody() {
   return `<form id="siForm" autocomplete="off">
       <div class="row flexwrap">
         <label class="field grow"><span>Name of this gate</span><input class="input" id="siTitle" value="${h(me.title || "Aegis")}" maxlength="40"></label>
-        <label class="field grow"><span>Line under it on the sign-in page</span><input class="input" id="siSub" value="${h(me.login?.subtitle || "Secure channel")}" maxlength="40"></label>
+        <label class="field grow"><span>Line under it on the sign-in page</span><input class="input" id="siSub" value="${h(me.login?.subtitle || "")}" placeholder="${h(location.host)}" maxlength="40"></label>
       </div>
       <div class="row flexwrap">
         <label class="field grow"><span>Stay signed in for <span class="faint">(days, 1-365)</span></span><input class="input" id="siDays" type="number" min="1" max="365" value="${h(me.sessionDays || 30)}"></label>
@@ -1146,8 +1146,7 @@ function wireForms() {
     if (password !== $("#pwNew2").value) { err.textContent = "The two new passwords differ."; return; }
     b.disabled = true; b.textContent = "Sealing…";
     try {
-      if (!window.AegisSeal) throw new Error("The sealing code did not load. Reload the page.");
-      const sealed = await window.AegisSeal({ username, current, password });
+      const sealed = await seal({ username, current, password });
       await api("/__gate/api/password", { method: "POST", body: JSON.stringify(sealed) });
       toast("Login changed. Other browsers are signed out.");
       pf.reset(); document.activeElement?.blur(); load();
@@ -1159,6 +1158,10 @@ function wireForms() {
 // ------------------------------------------------------------------ activity (the audit log)
 function activityBody() {
   const ev = S.audit;
+  const find = `<form class="row" action="/__gate/trace" method="get" style="margin-bottom:14px"><input name="id" placeholder="Trace ID, like K7M2-9XQ4-TDHW" aria-label="Trace ID" autocomplete="off" spellcheck="false" style="max-width:300px"><button class="btn" type="submit">Look up</button><a class="btn ghost" href="/__gate/trace">Recent problems</a></form>`;
+  return find + activityRows(ev);
+}
+function activityRows(ev) {
   if (!ev) return '<p class="muted">Loading…</p>';
   if (!ev.length) return '<p class="muted">Nothing yet: sign-ins, Termix sessions and tunnel changes show up here from now on.</p>';
   const bad = (e) => /failed|refused|wrong|throttled|garbled/.test(e);
