@@ -5,6 +5,7 @@ import { page } from "./core/pages.js";
 import { loadExt, applyExt } from "./core/ext.js";
 import { distroLogo, distroLabel } from "./distros.js";
 import * as FLEET from "./fleet.js";
+import { tunnelWindows } from "./tunnel-edit.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 let app = $("#app");                 // a theme's router puts a new one in when Burrow comes back (P.mount)
@@ -971,7 +972,6 @@ function renderDetail0() {
           ${d.kind === "site" || d.clone?.access === "password" ? "" : `<button data-act="access" data-v="public" class="${d.access === "public" ? "on" : ""}">Public</button>`}
         </div>
         ${d.access === "password" ? `<button class="btn sm" data-act="password">${ICON.key} Change password</button>` : ""}
-        ${d.access === "public" ? `<label class="check" title="Off: anyone can open it from any address, even one that's on a blocklist. Attacks and scanners are still stopped by what they send."><input type="checkbox" data-act="ip-checks" ${d.ipChecks !== false ? "checked" : ""}> Check visitors' addresses</label>` : ""}
         <label class="switch" title="On/off"><input type="checkbox" data-act="toggle" data-port="${d.port}" ${d.enabled ? "checked" : ""} aria-label="Tunnel on or off"><i></i></label>
         <a class="btn sm" href="${h(d.url)}" target="_blank" rel="noopener">${ICON.ext} Open</a>
         <button class="btn sm" data-act="edit">${ICON.edit} Edit</button>
@@ -1206,7 +1206,17 @@ async function shieldCheck(ip) {
 
 function render0() {
   if (S.modal || !P.alive()) return;          // never repaint under an open form, nor while another page is on screen
+  if (S.painted0 === `${S.view} ${S.port || S.integ || ""}` && inUse()) return;        // the numbers can wait a moment
+  const at = [...app.querySelectorAll(".scroll")].map((x) => x.scrollLeft);
   V.paint();
+  if (S.painted0 === `${S.view} ${S.port || S.integ || ""}`) [...app.querySelectorAll(".scroll")].forEach((x, i) => { if (at[i]) x.scrollLeft = at[i]; });
+  S.painted0 = `${S.view} ${S.port || S.integ || ""}`;
+}
+// text being selected, or an open list: a redraw would take it away
+function inUse() {
+  if (document.activeElement?.tagName === "SELECT" && app.contains(document.activeElement)) return true;
+  const sel = getSelection();
+  return !!sel && !sel.isCollapsed && !!sel.anchorNode && app.contains(sel.anchorNode);
 }
 // what the view draws, then the element a link pointed at (flashed)
 function paint0() {
@@ -1232,14 +1242,16 @@ function renderExt0() {
 
 // ------------------------------------------------------------------ data
 async function refresh() {
-  if (S.busy || document.hidden || !P.alive()) return;
+  if (document.hidden || !P.alive()) return;
+  if (S.busy) { S.again = true; return; }      // whoever asks meanwhile gets their turn right after
   S.busy = true;
+  const view = S.view, port = S.port, integ = S.integ, mine = () => S.view === view && S.port === port && S.integ === integ;
   loadDown();
   try {
-    if (S.view === "detail") S.detail = await api(`/__gate/api/tunnels/${S.port}`);
+    if (S.view === "detail") { const d = await api(`/__gate/api/tunnels/${port}`); if (mine()) S.detail = d; }
     else if (S.view === "shield") S.shield = await api("/__gate/api/shield");
     else if (S.view === "machines") await FLEET.load();
-    else if (S.view === "integ") S.integData = await api(`/__gate/api/integrations/${encodeURIComponent(S.integ)}/desktops`);
+    else if (S.view === "integ") { const d = await api(`/__gate/api/integrations/${encodeURIComponent(integ)}/desktops`); if (mine()) S.integData = d; }
     else if (S.view === "addons") {
       S.addons = (await api("/__gate/api/addons")).addons;
       if (!S.scan && !S.scanning) loadScan(false);
@@ -1287,8 +1299,11 @@ async function refresh() {
     render();
   } catch (e) {
     setLive(false, e.message === "No such tunnel." ? "gone" : "offline");
-    if (e.message === "No such tunnel.") go("list");
-  } finally { S.busy = false; P.ready(); }
+    if (e.message === "No such tunnel." && mine()) go("list");
+  } finally {
+    S.busy = false; P.ready();
+    if (S.again) { S.again = false; if (!mine()) refresh(); }
+  }
 }
 function schedule() {
   clearInterval(S.timer);
@@ -1297,7 +1312,7 @@ function schedule() {
 }
 function go(view, port) {
   const same = S.view === view && S.port === (view === "integ" ? null : port || null);
-  S.view = view; S.detail = null;
+  S.view = view; if (!same) S.detail = null;
   if (view === "integ") { S.integ = port; S.integData = null; S.port = null; } else S.port = port || null;
   const want = view === "detail" ? `#/t/${port}` : view === "x" ? `#/x/${port}` : view === "integ" ? `#/i/${encodeURIComponent(port)}` : view === "forge" ? "#/forge"
     : view === "addons" ? "#/addons" : view === "shield" ? "#/shield" : view === "machines" ? "#/machines" : view === "uptime" ? "#/uptime" : view === "l4" ? "#/tcp-udp" : "#/";
@@ -1312,6 +1327,7 @@ function go(view, port) {
 function transition0() { render(); refresh(); window.scrollTo(0, 0); }
 function fromHash() {
   if (!/\/tunnels$/.test(location.pathname)) return;      // Back to another page: a theme's router has it
+  if (S.modal) leaveModal();                              // Back closes a window too, once it's asked about what you typed
   S.replaceNav = true;
   try { fromHash0(); } finally { S.replaceNav = false; }
 }
@@ -1329,13 +1345,15 @@ function fromHash0() {
 }
 
 // ------------------------------------------------------------------ modals
-function closeModal() { S.modal?.remove(); S.modal = null; render(); }
+function closeModal() { const m = S.modal; m?.remove(); S.modal = null; render(); m?._after?.(); }
+// closing by hand (Escape, a click beside it, Cancel): a window with something unsaved asks first
+function leaveModal() { if (!S.modal?._guard || S.modal._guard()) closeModal(); }
 function openModal(html, onReady) {
   closeModal();
   const scrim = document.createElement("div");
   scrim.className = "scrim";
   scrim.innerHTML = `<div class="card lit modal" role="dialog" aria-modal="true">${html}</div>`;
-  scrim.addEventListener("mousedown", (e) => { if (e.target === scrim) closeModal(); });
+  scrim.addEventListener("mousedown", (e) => { if (e.target === scrim) leaveModal(); });
   document.body.append(scrim);
   S.modal = scrim;
   onReady?.(scrim);
@@ -1376,29 +1394,7 @@ async function sealedPw(m, needed) {
   if (pw !== pw2) throw new Error("The two passwords differ.");
   return { sealedPassword: await seal({ password: pw }) };
 }
-// what people paste -> what Burrow will serve (the server has the last word)
-function siteGuess(v) {
-  v = String(v || "").trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "");
-  let m = /^(github|gitlab)\.com\/([^/]+)(?:\/(.*))?$/i.exec(v);
-  if (m) {
-    const host = `${m[2].toLowerCase()}.${m[1].toLowerCase()}.io`;
-    let rest = (m[3] || "").split(m[1].toLowerCase() === "github" ? /\/(?:tree|blob)\// : /\/-\//)[0].replace(/\.git$/i, "").replace(/\/+$/, "");
-    if (m[1].toLowerCase() === "github") rest = rest.split("/")[0];
-    return { provider: m[1].toLowerCase(), url: `${host}/${rest && rest.toLowerCase() !== host ? rest + "/" : ""}` };
-  }
-  m = /^([a-z0-9-]+\.(github|gitlab)\.io)(\/.*)?$/i.exec(v);
-  if (m) return { provider: m[2].toLowerCase(), url: `${m[1].toLowerCase()}${(m[3] || "/").replace(/\/*$/, "/")}` };
-  return null;
-}
 const PROVIDER = { github: "GitHub Pages", gitlab: "GitLab Pages" };
-
-// What the form publishes: a port, another Aegis × Burrow link (a clone), or a Pages site.
-const LEADS = {
-  port: "Give a port its own HTTPS address. Behind your Aegis login unless you pick otherwise.",
-  clone: "Paste a link from another Aegis × Burrow. Public links and links with a password of their own can be cloned onto an address of yours; links behind their owner's login can't.",
-  site: "Burrow fetches the site from GitHub or GitLab and serves it on your address, only to whoever has the login or the password.",
-};
-const GO_LABEL = { port: "Create tunnel", clone: "Clone it", site: "Serve the site" };
 const WHO = { public: "public", password: "a password of its own", login: "its owner's Aegis login" };
 
 // ------------------------------------------------------------------ uptime
@@ -1578,365 +1574,14 @@ function renderL40() {
       : `<section class="card l4-list">${d.tunnels.length ? d.tunnels.map(l4Row).join("") : '<p class="muted small">None yet. A Minecraft server is TCP 25565; WireGuard is UDP 51820.</p>'}
         <p class="faint small l4-vps">On ${h(d.vps?.host || d.vps || "your VPS")}${d.link?.state ? ` · link ${h(d.link.state)}` : ""}${d.agent?.error ? ` · ${h(d.agent.error)}` : ""}. A cloud provider's own firewall (security group) may still need the port opened there.</p></section>`}`);
 }
-function l4Form(t) {
-  const edit = !!t, d = L4.data?.defaults || {};
-  const st = { kind: t?.kind || "tcp", access: t?.access || "public" };
-  openModal(`<h2>${edit ? `Change ${h(t.name || `port ${t.publicPort}`)}` : "New TCP/UDP tunnel"}</h2>
-    <p class="muted">${edit ? "" : "Your VPS listens on the public port and passes everything to the target here. No login is possible on a raw port: make it public, or open only to the addresses you list."}</p>
-    <form id="l4F" autocomplete="off">
-      ${edit ? "" : `<div class="field"><span>Kind</span><div class="seg" id="l4K"><button type="button" data-v="tcp" class="on">TCP</button><button type="button" data-v="udp">UDP</button></div></div>`}
-      <div class="row flexwrap"><label class="field grow"><span>Public port <span class="faint">(on the VPS)</span></span><input class="input mono" id="l4P" inputmode="numeric" maxlength="5" value="${h(t?.publicPort || "")}" placeholder="25565" ${edit ? "disabled" : ""}></label>
-        <label class="field grow"><span>Target here</span><div class="row"><input class="input mono" id="l4H" value="${h(t?.targetHost || "127.0.0.1")}" spellcheck="false" style="flex:2"><input class="input mono" id="l4T" inputmode="numeric" maxlength="5" value="${h(t?.targetPort || "")}" placeholder="same" style="flex:1"></div></label></div>
-      <label class="field"><span>Name</span><input class="input" id="l4N" maxlength="60" value="${h(t?.name || "")}" placeholder="Minecraft"></label>
-      <div class="field"><span>Who can connect</span><div class="seg" id="l4A"><button type="button" data-v="public" class="${st.access === "public" ? "on" : ""}">Anyone</button><button type="button" data-v="allowlist" class="${st.access === "allowlist" ? "on" : ""}">Only these addresses</button></div></div>
-      <label class="field" id="l4AL" ${st.access === "allowlist" ? "" : "hidden"}><span>Addresses <span class="faint">(one per line: 203.0.113.7 or 203.0.113.0/24)</span></span><textarea class="input mono" id="l4L" rows="3">${h((t?.allow || []).join("\\n"))}</textarea></label>
-      <p class="faint small">Limits: ${h(d.maxSessions ?? "–")} at once, ${h(d.perIp ?? "–")} per address, ${h(d.newPerMin ?? "–")} new a minute${t?.kind === "udp" || st.kind === "udp" ? `, ${h(d.pps ?? "–")} packets a second` : ""}.</p>
-      <div class="err-msg" id="l4E"></div>
-      <div class="modal-actions">${edit ? '<button type="button" class="btn danger ghost" id="l4D">Delete</button><span class="spacer"></span>' : ""}<button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn primary" id="l4G">${edit ? "Save" : "Create"}</button></div>
-    </form>`, (sc) => {
-    const q = (id) => sc.querySelector(id);
-    const seg = (id, key, after) => q(id)?.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; st[key] = b.dataset.v; q(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); after?.(); });
-    seg("#l4K", "kind"); seg("#l4A", "access", () => { q("#l4AL").hidden = st.access !== "allowlist"; });
-    q("#l4D")?.addEventListener("click", async () => {
-      if (!confirm(`Delete ${t.name || `port ${t.publicPort}`}? The VPS stops listening on ${t.publicPort}.`)) return;
-      try { await api(`/__gate/api/tunnels/${t.port}`, { method: "DELETE" }); closeModal(); toast("Deleted"); loadL4(true); } catch (ex) { q("#l4E").textContent = ex.message; }
-    });
-    q("#l4F").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const body = { name: q("#l4N").value.trim(), targetHost: q("#l4H").value.trim() || "127.0.0.1", access: st.access,
-                     allow: st.access === "allowlist" ? q("#l4L").value.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean) : [] };
-      const tp = q("#l4T").value.trim(); if (tp) body.targetPort = Number(tp);
-      if (!edit) { body.kind = st.kind; body.publicPort = Number(q("#l4P").value.trim()); }
-      const b = q("#l4G"); b.disabled = true;
-      try {
-        const r = await api(edit ? `/__gate/api/tunnels/${t.port}` : "/__gate/api/tunnels", { method: edit ? "PATCH" : "POST", body: JSON.stringify(body) });
-        closeModal(); toast(edit ? "Saved" : `Listening at ${r.named || r.address || "the VPS"}`); loadL4(true);
-      } catch (ex) { q("#l4E").textContent = ex.message; b.disabled = false; }
-    });
-  });
-}
-
-// ------------------------------------------------------------------ the new-tunnel wizard
-// Three questions instead of a form: what goes online (what's running here, found for you), where it
-// answers (its address, on which domain), and who can open it. Then a look at all three and Create.
-// A clone of a link or a Pages site still opens the full form (tunnelForm), and so does Edit.
-const KNOWN = { 8096: "Jellyfin", 8920: "Jellyfin", 32400: "Plex", 8123: "Home Assistant", 2283: "Immich", 8384: "Syncthing", 8989: "Sonarr", 7878: "Radarr",
-  9696: "Prowlarr", 8686: "Lidarr", 6767: "Bazarr", 5055: "Jellyseerr", 3001: "Uptime Kuma", 4533: "Navidrome", 13378: "Audiobookshelf", 9000: "Portainer",
-  9443: "Portainer", 8443: "code-server", 3000: "a web app", 5000: "a web app", 8000: "a web app", 8080: "a web app", 8081: "a web app", 80: "a website", 443: "a website",
-  9090: "Prometheus / Cockpit", 19999: "Netdata", 8086: "InfluxDB", 1880: "Node-RED", 6052: "ESPHome", 8888: "Jupyter", 5678: "n8n", 8200: "Duplicati", 51515: "a web app" };
-const WZ_WHO = [["login", "Just me (and anyone with my Aegis login)", "The same post-quantum sign-in as this dashboard. The safe default."],
-             ["password", "Anyone I give a password to", "A password of its own, for friends or family. Bulwark still watches it."],
-             ["public", "Anyone with the link", "No sign-in at all. For things meant to be public, like a website."]];
-async function tunnelWizard() {
-  if (!S.pattern || !S.domains) { try { const r = await api("/__gate/api/tunnels"); S.mode = r.mode; S.pattern = r.pattern; S.domains = r.domains || []; } catch { /* still works */ } }
-  const st = { step: 1, pick: null, host: "127.0.0.1", port: "", sub: "", domain: "", access: "login", name: "", ports: S.ports || null, busy: false, err: "" };
-  const zone = () => st.domain || zoneName() || "your-domain";
-  const addr = () => S.mode === "domain" ? `https://${st.sub || (wildNaming() ? st.port || "PORT" : defaultLabel(st.port || "PORT"))}.${st.domain || (wildNaming() ? zoneName() : S.pattern.replace(/^tunnel-PORT-[^.]+\./, "") || zoneName())}` : "a random https://….trycloudflare.com address";
-  const twin = () => (S.list || []).find((x) => (!x.kind || x.kind === "port") && String(x.port) === String(st.port) && x.port <= 65535);
-  const suggest = (p) => String(p.app || KNOWN[p.port] && !/^a web|^a website/.test(KNOWN[p.port]) ? (p.app || KNOWN[p.port]) : /^(MainThread|node|python)/i.test(p.process || "") ? "" : (p.process || "").replace(/\s*\(\d+\)$/, "")).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
-  const steps = ["What", "Where", "Who"];
-  const dots = () => `<ol class="wz-steps">${steps.map((x, i) => `<li class="${st.step === i + 1 ? "on" : st.step > i + 1 ? "done" : ""}"><b>${i + 1}</b><span>${x}</span></li>`).join("")}</ol>`;
-  const procName = (x) => !x ? "" : /^(MainThread|node|nodejs|bun|deno)$/i.test(x) ? "a Node.js app" : /^python\d*(\.\d+)?$/i.test(x) ? "a Python app" : /^(java|docker-proxy)$/i.test(x) ? "" : x;
-  const card = (p) => {
-    const known = KNOWN[p.port], label = p.app || (known && !/^a /.test(known) ? known : procName(p.process) || known || "something");
-    const bind = p.addrs?.find((a) => a !== "0.0.0.0" && a !== "::" && a !== "*" && !a.startsWith("127.") && a !== "::1");
-    const host = p.local ? "127.0.0.1" : (bind || "127.0.0.1"), on = st.pick && String(st.pick.port) === String(p.port);
-    return `<button type="button" class="wz-found${on ? " on" : ""}${p.tunneled ? " used" : ""}" data-wz="pick" data-port="${p.port}" data-host="${h(host)}" data-label="${h(label)}" data-sug="${h(suggest(p))}">
-      <b>${p.port}</b><span>${h(label)}</span>${p.tunneled ? '<em>online already · adds a 2nd address</em>' : p.local ? "<em>this machine only</em>" : ""}</button>`;
-  };
-  const body = () => {
-    if (st.step === 1) return `<h3>What should go online?</h3><p class="muted">Running on this machine right now. Pick one, or type another port or machine.</p>
-      <div class="wz-grid">${st.ports == null ? '<div class="wz-wait"><span class="spin"></span> Looking at what is running…</div>' : st.ports.length ? st.ports.slice(0, 30).map(card).join("") : '<p class="muted small">Nothing is listening here that Burrow could publish.</p>'}</div>
-      <div class="wz-hand"><span class="faint">Or by hand:</span><input class="input mono" id="wzHost" value="${h(st.host)}" placeholder="127.0.0.1" aria-label="Machine" spellcheck="false"><span class="faint">:</span><input class="input mono" id="wzPort" value="${h(st.port)}" placeholder="port" inputmode="numeric" maxlength="5" aria-label="Port"></div>
-      <div class="wz-other"><button type="button" class="wg-link" data-act="l4-go">A game server or anything that isn't a website (TCP/UDP)</button><button type="button" class="wg-link" data-wz="clone">Clone a link instead</button>${pagesOn() ? '<button type="button" class="wg-link" data-wz="site">Add a Pages site</button>' : ""}</div>`;
-    if (st.step === 2) return `<h3>Where should it answer?</h3><p class="muted">Its address. Leave it empty for ${h(wildNaming() ? "the port number" : "the default name")}.</p>
-      <label class="field"><span>Address</span><div class="addr"><input class="input mono" id="wzSub" maxlength="40" value="${h(st.sub)}" placeholder="${h(S.mode === "domain" ? (wildNaming() ? String(st.port) : defaultLabel(st.port)) : "grafana")}" spellcheck="false" autocapitalize="none">${domainPick(st.domain).replace('id="fDomain"', 'id="wzDomain"')}</div></label>
-      <div class="wz-addr mono">${h(addr())}</div>
-      ${twin() ? `<p class="note-warn small">Port ${h(st.port)} is already online at ${h(twin().host || keyName(twin()))}: this makes a second address for it, with its own name and who can open it${st.sub ? "" : ", so give it a name"}.</p>` : ""}
-      <label class="field"><span>Name <span class="faint">(optional: what the list calls it)</span></span><input class="input" id="wzName" maxlength="60" value="${h(st.name)}" placeholder="${h(st.pick?.label && !/^a /.test(st.pick.label) ? st.pick.label : "")}"></label>`;
-    return `<h3>Who can open it?</h3>
-      <div class="wz-who">${WZ_WHO.map(([v, t, d]) => `<button type="button" class="wz-opt${st.access === v ? " on" : ""}" data-wz="who" data-v="${v}"><i class="tl-tick"></i><span><b>${h(t)}</b><span>${h(d)}</span></span></button>`).join("")}</div>
-      ${st.access === "password" ? pwFields(false) : ""}
-      <div class="wz-sum"><div><span>What</span><b class="mono">${h(st.host)}:${h(st.port)}</b>${st.pick?.label ? `<em>${h(st.pick.label)}</em>` : ""}</div><div><span>Where</span><b class="mono">${h(addr())}</b></div>
-        <div><span>Who</span><b>${h(WZ_WHO.find(([v]) => v === st.access)[1])}</b></div></div>`;
-  };
-  const paint = () => {
-    const m = S.modal?.querySelector(".modal"); if (!m) return;
-    m.querySelector(".wz-body").innerHTML = body();
-    m.querySelector(".wz-dots").innerHTML = dots();
-    m.querySelector("#wzBack").hidden = st.step === 1;
-    m.querySelector("#wzNext").textContent = st.step === 3 ? "Create tunnel" : "Next";
-    m.querySelector("#wzErr").textContent = st.err;
-    const f = m.querySelector(st.step === 1 ? "#wzPort" : st.step === 2 ? "#wzSub" : "#fPw");
-    if (f && st.step !== 1) f.focus();
-  };
-  const read = () => {
-    const v = (id) => S.modal?.querySelector(id)?.value;
-    if (st.step === 1) { st.host = (v("#wzHost") ?? st.host).trim() || "127.0.0.1"; st.port = (v("#wzPort") ?? st.port).trim(); }
-    if (st.step === 2) { st.sub = (v("#wzSub") ?? st.sub).trim().toLowerCase(); st.name = (v("#wzName") ?? st.name).trim(); const d = S.modal?.querySelector("#wzDomain"); if (d) st.domain = d.value; }
-  };
-  openModal(`<div class="wz"><div class="wz-top"><h2>New tunnel</h2><div class="wz-dots">${dots()}</div></div>
-      <form id="wzF" autocomplete="off"><div class="wz-body">${body()}</div>
-      <div class="err-msg" id="wzErr"></div>
-      <div class="modal-actions"><button type="button" class="btn ghost" data-act="close">Cancel</button><span class="spacer"></span><button type="button" class="btn" id="wzBack" hidden>Back</button><button class="btn primary" id="wzNext">Next</button></div></form></div>`, (sc) => {
-    const m = sc.querySelector(".modal"); m.classList.add("wide", "wz-modal");
-    m.addEventListener("input", (e) => {
-      if (e.target.id === "wzPort" || e.target.id === "wzHost") { st.pick = null; m.querySelectorAll(".wz-found.on").forEach((x) => x.classList.remove("on")); }
-      if (e.target.id === "wzSub") { st.sub = e.target.value.trim().toLowerCase(); m.querySelector(".wz-addr").textContent = addr(); }
-    });
-    m.addEventListener("change", (e) => { if (e.target.id === "wzDomain") { st.domain = e.target.value; m.querySelector(".wz-addr").textContent = addr(); } });
-    m.addEventListener("click", (e) => {
-      const b = e.target.closest("[data-wz]"); if (!b) return;
-      const a = b.dataset.wz;
-      if (a === "pick") { st.pick = { port: b.dataset.port, label: b.dataset.label }; st.port = b.dataset.port; st.host = b.dataset.host; if (!st.sub && b.dataset.sug && !(S.list || []).some((t) => t.sub === b.dataset.sug)) st.sub = b.dataset.sug; st.err = ""; st.step = 2; paint(); }
-      if (a === "who") { st.access = b.dataset.v; paint(); }
-      if (a === "clone") { closeModal(); tunnelForm(null, null, { mode: "clone" }); }
-      if (a === "site") { closeModal(); tunnelForm(null, null, { site: true }); }
-    });
-    m.querySelector("#wzBack").addEventListener("click", () => { read(); st.err = ""; st.step--; paint(); });
-    m.querySelector("#wzF").addEventListener("submit", async (e) => {
-      e.preventDefault(); read(); st.err = "";
-      if (st.step === 1) {
-        if (!/^\d{1,5}$/.test(st.port) || Number(st.port) < 1 || Number(st.port) > 65535) { st.err = "Pick something above, or type a port (1–65535)."; return paint(); }
-        st.step = 2; return paint();
-      }
-      if (st.step === 2) {
-        if (st.sub && !/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(st.sub)) { st.err = "An address is letters, digits and dashes, like jellyfin."; return paint(); }
-        if (twin() && !st.sub) { st.err = `Port ${st.port} is online already: give this second address a name.`; return paint(); }
-        st.step = 3; return paint();
-      }
-      const btn = m.querySelector("#wzNext"); btn.disabled = true; btn.textContent = "Creating…";
-      try {
-        const pw = st.access === "password" ? await sealedPw(m, true) : {};
-        const body = { port: st.port, targetHost: st.host, name: st.name || (st.pick?.label && !/^a /.test(st.pick.label) ? st.pick.label : ""), access: st.access, sub: st.sub || null, ...pw };
-        if (st.domain) body.domain = st.domain;
-        const res = await api("/__gate/api/tunnels", { method: "POST", body: JSON.stringify(body) });
-        S.ports = null; closeModal();
-        toast(`${res.host || keyName(res)} is live, behind ${res.access === "password" ? "its password" : res.access === "public" ? "nothing: it's public" : "your login"}`);
-        go("detail", res.port);
-      } catch (ex) { st.err = ex.message; btn.disabled = false; paint(); }
-    });
-    if (st.ports == null) api("/__gate/api/ports").then(({ ports }) => { S.ports = st.ports = ports.filter((p) => p.port <= 65535); if (st.step === 1) paint(); }).catch(() => { st.ports = []; if (st.step === 1) paint(); });
-  });
-}
-
-async function tunnelForm(edit, preset, opts = {}) {
-  const t = edit || { access: "login", targetHost: "127.0.0.1", scheme: "auto", preserveHost: false, ...(preset || {}) };
-  if (!S.pattern || !S.domains) { try { const r = await api("/__gate/api/tunnels"); S.mode = r.mode; S.pattern = r.pattern; S.domains = r.domains || []; } catch { /* the form still works */ } }
-  const isSite = edit && t.kind === "site", isClone = edit && t.kind === "clone";
-  const managed = edit && !!t.app && !isSite;      // an addon's: it decides where it points
-  const siteOnly = !edit && !!opts.site;
-  const canSite = !edit && !siteOnly && pagesOn();
-  // probe: what the pasted link said about itself ({host, access, name} | {error}) for a clone
-  const st = { mode: isSite || siteOnly ? "site" : isClone || (!edit && opts.mode === "clone") ? "clone" : "port", access: t.access || "login",
-               probe: isClone ? { host: t.clone.host, access: t.clone.access, name: t.clone.name, url: t.clone.url } : null, probing: null };
-  const noPublic = () => st.mode === "site" || (st.mode === "clone" && st.probe?.access === "password");
-  const kinds = [["port", "A port"], ["clone", "Clone a link"], ...(canSite ? [["site", `Pages site <span class="pill exp">experimental</span>`]] : [])];
-  openModal(`
-    <h2>${edit ? `Edit ${h(isSite || isClone ? displayName(t) : keyName(t))}` : siteOnly ? "Add a site" : "New tunnel"}</h2>
-    <p id="fLead">${edit ? (isSite ? "Change the site, its address, or who can open it." : isClone ? "Change its address or who can open it, or give it the original's new password." : "Change where it points or who can open it.") : LEADS[st.mode]}</p>
-    <form id="tf" autocomplete="off">
-      ${!edit && !siteOnly ? `<div class="field"><div class="seg kind-seg" id="fKind">${kinds.map(([v, l]) => `<button type="button" data-v="${v}" class="${st.mode === v ? "on" : ""}">${l}</button>`).join("")}</div></div>` : ""}
-      <div id="fSiteBox" ${st.mode === "site" ? "" : "hidden"}>
-        <label class="field"><span>The site <span class="faint">(GitHub or GitLab Pages)</span></span>
-          <input class="input mono" id="fSite" value="${h(isSite ? t.site.url : "")}" placeholder="you.github.io/project or github.com/you/project" spellcheck="false" autocapitalize="none"></label>
-        <div class="site-guess faint small" id="fGuess"></div>
-      </div>
-      <div id="fCloneBox" ${st.mode === "clone" ? "" : "hidden"}>
-        <label class="field"><span>The link <span class="faint">(on another Aegis × Burrow)</span></span>
-          <input class="input mono" id="fClone" value="${h(isClone ? t.clone.url : "")}" placeholder="https://radio.tunnel.example.com" spellcheck="false" autocapitalize="none" ${isClone ? "readonly" : ""}></label>
-        <div class="clone-probe" id="fProbe"></div>
-        <label class="field" id="fSrcPwBox" hidden><span id="fSrcPwLabel">Its password</span>
-          <input class="input" id="fSrcPw" type="password" autocomplete="off" placeholder="${isClone ? "only if it changed" : ""}"></label>
-      </div>
-      <div id="fPortBox" ${st.mode === "port" ? "" : "hidden"}>
-      ${edit ? "" : `<label class="field"><span>Port</span><input class="input mono" id="fPort" inputmode="numeric" placeholder="3000" value="${h(t.port || "")}">
-        <div class="chips" id="portChips"><span class="faint mono" style="font-size:11.5px">finding open ports…</span></div></label>`}
-      <div class="row">
-        <label class="field grow"><span>Target host</span><input class="input mono" id="fHost" value="${h(t.targetHost)}" placeholder="127.0.0.1"></label>
-        <label class="field" style="width:120px"><span>Target port</span><input class="input mono" id="fTPort" inputmode="numeric" value="${edit ? t.targetPort : ""}" placeholder="same"></label>
-      </div>
-      </div>
-      <label class="field"><span>Name <span class="faint">(optional; the page title is used otherwise)</span></span><input class="input" id="fName" maxlength="60" value="${h(t.name || "")}"></label>
-      <label class="field"><span>Address <span class="faint" id="fSubHint"></span></span>
-        <div class="addr"><input class="input mono" id="fSub" maxlength="40" value="${h(t.sub || "")}" placeholder="${h(S.mode === "domain" ? defaultLabel(t.port) : "grafana")}" spellcheck="false" autocapitalize="none">${domainPick(t.home)}</div></label>
-      <div class="field"><span>Who can open it</span><div id="fAccessBox">${accessSeg("fAccess", st.access, noPublic())}</div></div>
-      ${pwFields(!!t.locked)}
-      <details class="adv" id="fAdv" ${st.mode === "port" ? "" : "hidden"}><summary>Advanced</summary>
-        <div class="row">
-          <label class="field grow"><span>Target speaks</span><select class="input" id="fScheme">
-            <option value="auto">detect (HTTP or HTTPS)</option><option value="http" ${t.scheme === "http" && edit ? "selected" : ""}>HTTP</option><option value="https" ${t.scheme === "https" && edit ? "selected" : ""}>HTTPS</option></select></label>
-        </div>
-        <label class="row" style="gap:10px;margin-bottom:14px"><span class="switch"><input type="checkbox" id="fPreserve" ${t.preserveHost ? "checked" : ""}><i></i></span><span style="font-size:13px">Keep the tunnel's Host header <span class="faint">(for apps that need their public name)</span></span></label>
-      </details>
-      <div class="preview" id="fPreview"></div>
-      <div class="err-msg" id="fErr"></div>
-      <div class="modal-actions"><button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn primary" id="fGo">${edit ? "Save" : GO_LABEL[st.mode]}</button></div>
-    </form>`, (m) => {
-    const portEl = m.querySelector("#fPort"), subEl = m.querySelector("#fSub"), siteEl = m.querySelector("#fSite"), cloneEl = m.querySelector("#fClone");
-    const remote = () => st.mode === "site" || st.mode === "clone";
-    const draw = () => {
-      m.querySelector("#fSiteBox").hidden = st.mode !== "site";
-      m.querySelector("#fCloneBox").hidden = st.mode !== "clone";
-      m.querySelector("#fPortBox").hidden = st.mode !== "port" || managed;
-      m.querySelector("#fAdv").hidden = st.mode !== "port" || managed;
-      if (noPublic() && st.access === "public") st.access = st.mode === "clone" ? "password" : "login";
-      m.querySelector("#fAccessBox").innerHTML = accessSeg("fAccess", st.access, noPublic());
-      m.querySelector("#fPwBox").hidden = st.access !== "password";
-      // a clone of a password link takes the same password unless another one is typed
-      const samePw = !edit && st.mode === "clone" && st.probe?.access === "password";
-      m.querySelector("#fPw").placeholder = samePw ? "the original's, unless you type another" : t.locked ? "unchanged" : "";
-      m.querySelector("#fSubHint").textContent = remote()
-        ? (S.mode === "domain" ? `(the subdomain it gets, like ${st.mode === "clone" ? "radio" : "docs"})` : "(used once a domain is linked)")
-        : `(optional; ${S.mode === "domain" ? "your own subdomain, empty for the default" : "used once a domain is linked"})`;
-      subEl.placeholder = st.mode === "site" ? "docs" : st.mode === "clone" ? "radio" : S.mode === "domain" ? defaultLabel(t.port) : "grafana";
-      if (!edit) {
-        m.querySelector("#fGo").textContent = GO_LABEL[st.mode];
-        m.querySelector("#fLead").textContent = LEADS[st.mode];
-      }
-      drawProbe();
-      upd();
-    };
-    // what the pasted link said about itself
-    const drawProbe = () => {
-      const box = m.querySelector("#fProbe"), pw = m.querySelector("#fSrcPwBox"), p = st.probe;
-      pw.hidden = !(p && p.access === "password");
-      m.querySelector("#fSrcPwLabel").innerHTML = isClone ? `The original's password <span class="faint">(only if it changed)</span>` : `Its password <span class="faint">(the one the link opens with)</span>`;
-      if (st.probing) { box.innerHTML = `<span class="faint small">Asking ${h(st.probing)}…</span>`; return; }
-      if (!p) { box.innerHTML = ""; return; }
-      if (p.error) { box.innerHTML = `<div class="cp-row bad">${ICON.lock}<span>${h(p.error)}</span></div>`; return; }
-      const lost = isClone && t.clone.lost;
-      box.innerHTML = `<div class="cp-row ${p.access === "login" ? "bad" : lost ? "warn" : "ok"}">${p.access === "public" ? ICON.globe : p.access === "password" ? ICON.key : ICON.lock}
-        <span><b>${h(p.name || p.host)}</b> <span class="faint mono">${h(p.host)}</span><br>
-        ${lost ? (lost.why === "login" ? "Now behind its owner's Aegis login: the clone is cut off." : "Its password changed: type the new one to bring the clone back.")
-          : p.access === "login" ? "Behind its owner's Aegis login: only they can open it, so it can't be cloned."
-          : p.access === "password" ? "Has a password of its own: type it once, and this clone opens it from then on."
-          : "Public: anyone can open it, so anyone can clone it."}</span></div>`;
-    };
-    let probeTimer = null, probeSeq = 0;
-    const probe = () => {
-      clearTimeout(probeTimer);
-      const v = cloneEl.value.trim();
-      if (!v) { st.probe = null; st.probing = null; return draw(); }
-      probeTimer = setTimeout(async () => {
-        const seq = ++probeSeq;
-        st.probing = v.replace(/^https?:\/\//i, "").split("/")[0]; drawProbe();
-        let r;
-        try { r = await api("/__gate/api/tunnels/clone-check", { method: "POST", body: JSON.stringify({ url: v }) }); }
-        catch (ex) { r = { error: ex.message }; }
-        if (seq !== probeSeq) return;
-        st.probing = null; st.probe = r;
-        if (!r.error && r.access !== "login" && !st.picked) st.access = r.access;       // the same people as the original, unless picked
-        if (!r.error && !m.querySelector("#fName").value.trim()) m.querySelector("#fName").placeholder = r.name || "";
-        draw();
-        if (r.access === "password") m.querySelector("#fSrcPw").focus();
-      }, 450);
-    };
-    const domEl = m.querySelector("#fDomain");
-    const upd = () => {
-      const sub = subEl.value.trim().toLowerCase(), pv = m.querySelector("#fPreview"), dom = domEl?.value || "";
-      const zone = dom || zoneName();
-      const at = S.mode === "domain" ? (sub ? `https://<b>${h(sub)}</b>.${h(zone)}` : `https://<b>…</b>.${h(zone)}`) : "a random <b>https://….trycloudflare.com</b> address";
-      const who = st.access === "public" ? "open to anyone" : st.access === "password" ? "behind its own password" : "behind your Aegis login";
-      if (st.mode === "site") {
-        const g = siteGuess(siteEl.value);
-        m.querySelector("#fGuess").innerHTML = g ? `${h(PROVIDER[g.provider])} · <span class="mono">https://${h(g.url)}</span>` : siteEl.value.trim() ? "GitHub or GitLab Pages addresses only, for now." : "";
-        pv.innerHTML = `${at} <span class="faint">serves</span> ${g ? `<span class="mono">${h(g.url)}</span>` : "the site"} <span class="faint">· ${who}</span>`;
-      } else if (st.mode === "clone") {
-        const p = st.probe && !st.probe.error ? st.probe : null;
-        pv.innerHTML = `${at} <span class="faint">clones</span> ${p ? `<span class="mono">${h(p.host)}</span>` : "the link"} <span class="faint">· ${who}</span>`;
-      } else if (dom) pv.innerHTML = `https://<b>${h(sub || (edit ? t.port : (portEl?.value || "").trim() || "PORT"))}</b>.${h(dom)}`;
-      else pv.innerHTML = previewText(edit ? t.port : (portEl?.value || "").trim() || "PORT", sub);
-      const twin = !edit && st.mode === "port" && (S.list || []).find((x) => !x.kind && String(x.port) === (portEl?.value || "").trim());
-      if (twin) {
-        pv.innerHTML += `<div class="faint">Port ${h(twin.port)} already has ${h(twin.url ? twin.url.replace(/^https:\/\//, "") : keyName(twin))}: this makes a second address for it, with its own name and who can open it.</div>`;
-        const hostEl = m.querySelector("#fHost");
-        if (hostEl.value.trim() === "127.0.0.1" && twin.targetHost && twin.targetHost !== hostEl.value) hostEl.value = twin.targetHost;
-        m.querySelector("#fTPort").placeholder = String(twin.targetPort || "same");
-      } else if (!edit) m.querySelector("#fTPort").placeholder = "same";
-    };
-    m.querySelector("#fKind")?.addEventListener("click", (e) => {
-      const b = e.target.closest("button"); if (!b) return;
-      st.mode = b.dataset.v;
-      m.querySelectorAll("#fKind button").forEach((x) => x.classList.toggle("on", x === b));
-      if (st.mode === "clone" && st.probe && !st.probe.error && st.probe.access !== "login" && !st.picked) st.access = st.probe.access;
-      draw();
-      ({ site: siteEl, clone: cloneEl, port: portEl })[st.mode]?.focus();
-    });
-    m.querySelector("#fAccessBox").addEventListener("click", (e) => {
-      const b = e.target.closest("button"); if (!b) return;
-      st.access = b.dataset.v; st.picked = true; draw();
-      if (st.access === "password" && !m.querySelector("#fPw").placeholder.startsWith("the original")) m.querySelector("#fPw").focus();
-    });
-    portEl?.addEventListener("input", upd);
-    subEl.addEventListener("input", upd);
-    domEl?.addEventListener("change", upd);
-    siteEl.addEventListener("input", upd);
-    if (!isClone) cloneEl.addEventListener("input", probe);
-    draw();
-    ({ site: siteEl, clone: isClone ? subEl : cloneEl, port: portEl })[st.mode]?.focus();
-    if (!edit) {
-      (S.ports ? Promise.resolve({ ports: S.ports }) : api("/__gate/api/ports")).then(({ ports }) => {
-        S.ports = ports;
-        const chips = m.querySelector("#portChips");
-        if (!chips) return;
-        chips.innerHTML = ports.length ? ports.slice(0, 24).map((p) => {
-          const bind = p.addrs.find((a) => a !== "0.0.0.0" && a !== "::" && a !== "*" && !a.startsWith("127.") && a !== "::1");
-          const host = p.local ? "127.0.0.1" : (bind || "127.0.0.1");
-          return `<button type="button" class="chip${p.tunneled ? " used" : ""}" ${p.tunneled ? "disabled" : ""} data-port="${p.port}" data-host="${h(host)}" title="${h(p.addrs.join(", "))}">${p.port}${p.process ? " · " + h(p.process) : ""}</button>`;
-        }).join("") : '<span class="faint mono" style="font-size:11.5px">no listening ports found</span>';
-        chips.addEventListener("click", (e) => {
-          const b = e.target.closest(".chip"); if (!b || b.disabled) return;
-          portEl.value = b.dataset.port; m.querySelector("#fHost").value = b.dataset.host; upd();
-        });
-      }).catch(() => { const c = m.querySelector("#portChips"); if (c) c.innerHTML = ""; });
-    }
-    m.querySelector("#tf").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const err = m.querySelector("#fErr"), btn = m.querySelector("#fGo"), label = btn.textContent;
-      err.textContent = ""; btn.disabled = true;
-      btn.textContent = edit ? "Saving…" : st.mode === "site" ? "Checking the site…" : st.mode === "clone" ? "Cloning…" : "Creating…";
-      try {
-        const sub = subEl.value.trim().toLowerCase() || null;
-        if (!edit && st.mode === "port" && !(portEl.value || "").trim()) throw new Error("Pick a port.");
-        if (st.mode === "site" && !siteEl.value.trim()) throw new Error("Enter the site's address.");
-        if (st.mode === "clone" && !cloneEl.value.trim()) throw new Error("Paste the link to clone.");
-        if (st.mode === "clone" && st.probe?.error) throw new Error(st.probe.error);
-        if (st.mode === "clone" && st.probe?.access === "login") throw new Error("That link is behind its owner's Aegis login, so it can't be cloned.");
-        if (remote() && S.mode === "domain" && !sub) throw new Error(`Give the ${st.mode} an address of its own, like ${st.mode === "clone" ? "radio" : "docs"}.`);
-        const srcPw = st.mode === "clone" ? m.querySelector("#fSrcPw").value : "";
-        if (!edit && st.mode === "clone" && st.probe?.access === "password" && !srcPw) throw new Error("Type the link's password.");
-        // a clone of a password link may take the original's password as its own (the server does that)
-        const ownOptional = !edit && st.mode === "clone" && st.probe?.access === "password" && !!srcPw;
-        const pw = st.access === "password" ? await sealedPw(m, !(t.locked && edit) && !ownOptional) : {};
-        let body = { name: m.querySelector("#fName").value.trim(), access: st.access, sub, ...pw };
-        if (domEl && (!edit || domEl.value !== (t.home || ""))) body.domain = domEl.value;
-        if (srcPw) {
-          body.sealedSourcePassword = await seal({ password: srcPw });
-        }
-        if (st.mode === "site") body.site = siteEl.value.trim();
-        else if (st.mode === "clone") { if (!edit) body.clone = cloneEl.value.trim(); }
-        else if (!managed) {
-          const scheme = m.querySelector("#fScheme").value;
-          Object.assign(body, { targetHost: m.querySelector("#fHost").value.trim() || "127.0.0.1",
-                                targetPort: m.querySelector("#fTPort").value.trim() || undefined,
-                                preserveHost: m.querySelector("#fPreserve").checked });
-          if (scheme !== "auto") body.scheme = scheme;
-          if (!edit) body.port = portEl.value.trim();
-        }
-        const res = edit ? await api(`/__gate/api/tunnels/${t.port}`, { method: "PATCH", body: JSON.stringify(body) })
-                         : await api("/__gate/api/tunnels", { method: "POST", body: JSON.stringify(body) });
-        S.ports = null;
-        closeModal();
-        const behind = res.access === "password" ? "its password" : res.access === "public" ? "nothing: it's public" : "your login";
-        toast(edit ? "Saved" : st.mode === "site" ? `${res.host || "The site"} is live behind ${behind}`
-              : st.mode === "clone" ? `${res.host || "The clone"} is live, behind ${behind}` : `${keyName(res)} is live`);
-        go("detail", res.port);
-      } catch (ex) {
-        err.textContent = ex.message; btn.disabled = false; btn.textContent = label;
-      }
-    });
-  });
+// ------------------------------------------------------------------ making and changing a tunnel (tunnel-edit.js)
+const W = tunnelWindows({ S, api, seal, toast: (...a) => toast(...a), openModal, closeModal, go, refresh, patch: (...a) => patch(...a), displayName, zoneName, wildNaming, pagesOn, ago, fmtMs, loadL4, L4 });
+const l4Form = (t) => W.rawForm(t || null), tunnelWizard = () => W.create();
+// tunnelForm(tunnel), or for a new one tunnelForm(null, {port, targetHost, name}, {site | mode: "clone"})
+function tunnelForm(edit, preset, opts = {}) {
+  if (edit) return W.form(edit);
+  const p = preset || {};
+  return W.form(null, { mode: opts.site ? "site" : opts.mode, ...(p.port || p.targetPort ? { port: p.targetPort || p.port, host: p.targetHost, name: p.name } : {}) });
 }
 
 // ---- if this machine is down: the tunnel's fallback on the relay VPS (burrow/standby.mjs)
@@ -2034,39 +1679,7 @@ async function fbClick(act, el) {
   }
 }
 
-// Set or change a tunnel's own password (and switch it to that).
-function passwordForm(d) {
-  openModal(`<h2>${d.locked ? "Change the password" : "A password of its own"}</h2>
-    <p>${h(d.host || displayName(d))} then opens with this password. Your Aegis login keeps working there too.${d.locked ? " Whoever has the old one has to enter the new one." : ""}</p>
-    <form id="pwf" autocomplete="off">${pwFields(false)}
-      <div class="err-msg" id="pErr"></div>
-      <div class="modal-actions"><button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn primary" id="pGo">${d.locked ? "Change it" : "Set it"}</button></div>
-    </form>`, (m) => {
-    m.querySelector("#fPw").focus();
-    m.querySelector("#pwf").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const b = m.querySelector("#pGo"), label = b.textContent;
-      b.disabled = true; b.textContent = "Sealing…";
-      try {
-        await patch(d.port, { access: "password", ...(await sealedPw(m, true)) });
-        closeModal(); toast("It opens with its own password now"); refresh();
-      } catch (ex) { m.querySelector("#pErr").textContent = ex.message; b.disabled = false; b.textContent = label; }
-    });
-  });
-}
-
-function confirmDelete(t) {
-  openModal(`<h2>Delete ${h(t.kind === "site" ? displayName(t) : keyName(t))}?</h2>
-    <p><span class="mono">${h(t.host || "Its address")}</span> stops working right away, open connections are closed, and its DNS record is removed. ${t.kind === "site" ? `The site itself, on ${h(PROVIDER[t.site.provider] || "Pages")}, is not touched.` : `Whatever runs on port ${t.targetPort} is not touched.`}</p>
-    <div class="err-msg" id="dErr"></div>
-    <div class="modal-actions"><button class="btn ghost" data-act="close">Cancel</button><button class="btn danger" id="dGo">Delete tunnel</button></div>`, (m) => {
-    m.querySelector("#dGo").addEventListener("click", async () => {
-      const b = m.querySelector("#dGo"); b.disabled = true; b.textContent = "Deleting…";
-      try { await api(`/__gate/api/tunnels/${t.port}`, { method: "DELETE" }); closeModal(); toast(`${t.kind === "site" ? displayName(t) : keyName(t)} deleted`); go("list"); }
-      catch (ex) { m.querySelector("#dErr").textContent = ex.message; b.disabled = false; b.textContent = "Delete tunnel"; }
-    });
-  });
-}
+const passwordForm = (d) => W.password(d), confirmDelete = (t) => W.remove(t);
 
 // ------------------------------------------------------------------ events
 const patch = (port, body) => api(`/__gate/api/tunnels/${port}`, { method: "PATCH", body: JSON.stringify(body) });
@@ -2140,21 +1753,23 @@ P.on(document, "click", async (e) => {
     else if (act === "up-add") upForm();
     else if (act === "l4-new") l4Form();
     else if (act === "l4-edit") l4Form((L4.data?.tunnels || []).find((t) => String(t.port) === el.dataset.port));
-    else if (act === "l4-go") { closeModal(); go("l4"); setTimeout(() => { if (L4.data?.vps) l4Form(); }, 600); }
+    else if (act === "l4-go") { closeModal(); go("l4"); await loadL4(true); if (L4.data?.vps) l4Form(); }
     else if (act === "up-alerts") upAlerts();
     else if (act === "up-open") upDetail(el.dataset.id);
     else if (act === "up-edit") { closeModal(); upForm(UP.data?.monitors.find((m) => m.id === el.dataset.id)); }
     else if (act === "up-check") { el.disabled = true; try { await api(`/__gate/api/uptime/${encodeURIComponent(el.dataset.id)}/check`, { method: "POST" }); toast("Checked"); } catch (ex) { toast(ex.message); } el.disabled = false; loadUptime(true); }
     else if (act === "site-new") tunnelForm(null, null, { site: true });
-    else if (act === "close") closeModal();
+    else if (act === "close") leaveModal();
     else if (act === "copy") { e.stopPropagation(); await navigator.clipboard.writeText(el.dataset.text); toast("Link copied"); }
-    else if (act === "edit") tunnelForm(S.detail);
-    else if (act === "delete") confirmDelete(S.detail);
+    else if (act === "edit") { if (S.detail) tunnelForm(S.detail); }
+    else if (act === "delete") { if (S.detail) confirmDelete(S.detail); }
     else if (act === "access") {
       const v = el.dataset.v;
-      if (v === "password" && !S.detail?.locked) { passwordForm(S.detail); return; }
+      if (!S.detail || v === S.detail.access) return;
+      if (v === "password" && !S.detail.locked) { passwordForm(S.detail); return; }
+      if (v === "public") { W.openUp(S.detail); return; }          // one stray click shouldn't open it to the world
       await patch(port, { access: v });
-      toast(v === "public" ? "Anyone with the link can open it" : v === "password" ? "It opens with its own password (or your login)" : "Login required"); refresh();
+      toast(v === "password" ? "It opens with its own password (or your login)" : "Login required"); refresh();
     }
     else if (act === "password") passwordForm(S.detail);
     else if (act === "ip-checks") {
@@ -2253,7 +1868,7 @@ P.on(document, "change", async (e) => {
 
 P.on(document, "keydown", (e) => {
   if (hooks.keydown && hooks.keydown(e) === true) return;
-  if (e.key === "Escape" && S.modal) closeModal();
+  if (e.key === "Escape" && S.modal) leaveModal();
   if (e.key === "Enter" && e.target.id === "shIp") shieldCheck(e.target.value);
   if (e.key === "Enter" && e.target.id === "shBan") $('[data-act="sh-ban-input"]')?.click();
   if (e.key === "Enter" && e.target.id === "shAllow") $('[data-act="sh-allow"]')?.click();

@@ -39,6 +39,18 @@ export function parseCloneUrl(input) {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Why another site couldn't be reached, in words.
+export function whyUnreachable(host, e) {
+  const c = String(e?.cause?.code || e?.code || "");
+  if (/^(ENOTFOUND|EAI_NODATA|EAI_NONAME)$/.test(c)) return `There is no ${host}. Check it for a typo.`;
+  if (c === "EAI_AGAIN") return `${host} can't be looked up right now. Check the name, and this machine's internet connection.`;
+  if (c === "ECONNREFUSED") return `${host} is there, but nothing answers on it.`;
+  if (/TIMEOUT|TIMEDOUT/.test(c) || e?.name === "TimeoutError") return `${host} took too long to answer.`;
+  if (/^(EHOSTUNREACH|ENETUNREACH)$/.test(c)) return `This machine has no way to ${host} right now.`;
+  if (/CERT|SIGNATURE|SELF_SIGNED|ALTNAME/.test(c)) return `${host} answers with a certificate that can't be trusted.`;
+  return `${host} can't be reached right now${c ? ` (${c})` : ""}.`;
+}
+
 // Ask the link who may open it. A gate whose shield checks new visitors first
 // answers 403 "Checking your connection" once; it clears this machine in a moment.
 export async function inspectClone(input, { fetchImpl = fetch, tries = 4, pause = 2500 } = {}) {
@@ -47,7 +59,7 @@ export async function inspectClone(input, { fetchImpl = fetch, tries = 4, pause 
   for (let i = 0; i < tries; i++) {
     try {
       r = await fetchImpl(url + "__gate/burrow", { redirect: "manual", signal: AbortSignal.timeout(10000), headers: { "user-agent": UA, accept: "application/json" } });
-    } catch (e) { throw new Error(`Can't reach ${host}: ${e.cause?.code || e.message}.`); }
+    } catch (e) { throw new Error(whyUnreachable(host, e)); }
     if (r.status === 403 && i < tries - 1) { await wait(pause); continue; }
     try { body = await r.json(); } catch { body = null; }
     break;
@@ -70,7 +82,7 @@ export async function cloneKey(host, password, { fetchImpl = fetch } = {}) {
     r = await post("challenge");
     const ch = await r.json();
     r = await post("clone", await sealFor(ch, { password: String(password || "") }));
-  } catch (e) { throw new Error(`Can't reach ${host}: ${e.cause?.code || e.message}.`); }
+  } catch (e) { throw new Error(whyUnreachable(host, e)); }
   const j = await r.json().catch(() => ({}));
   if (r.status === 401) throw new Error(`That isn't the password of ${host}.`);
   if (r.status === 429) throw new Error(j.error || "Too many tries. Wait 15 minutes.");

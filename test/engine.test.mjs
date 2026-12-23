@@ -163,6 +163,56 @@ test("ports that are online already, whatever their tunnel's own number is", asy
   } finally { tm.stop(); }
 });
 
+test("asking first: is that address free, and what answers there", async () => {
+  const { tm } = manager({ scheme: null, records: { "mail.example.com": [{ type: "MX", name: "mail.example.com", content: "x" }] } });
+  const srv = http.createServer((q, s) => { s.setHeader("content-type", "text/html"); s.end("<title>Bob&#39;s &amp; Terry</title>"); }).listen(0, "127.0.0.1");
+  await once(srv, "listening");
+  const p = srv.address().port;
+  try {
+    await tm.create({ port: p, sub: "shop", name: "Shop" });
+    const n = (x) => tm.nameCheck(x);
+    assert.deepEqual(await n({ port: p, sub: "shop" }), { ok: true, sub: "shop", host: "shop.example.com", same: true });
+    assert.deepEqual(await n({ port: p, sub: "store" }), { ok: true, sub: "store", host: "store.example.com", same: false });
+    assert.match((await n({ targetPort: 9, sub: "shop" })).why, /^Shop already uses shop/);
+    assert.match((await n({ targetPort: 9, sub: "mail" })).why, /MX record/);
+    assert.match((await n({ targetPort: 9, sub: "-" })).why, /letters, digits/);
+    assert.match((await n({ targetPort: p, sub: "" })).why, /needs a name/);
+    assert.equal((await n({ targetPort: 9, sub: "" })).host, "tunnel-9-aegis.example.com");
+    assert.equal((await n({ port: p, sub: "shop", domain: "nowhere.example.net" })).ok, false);
+    const t = await tm.targetCheck({ host: "localhost", port: p });
+    assert.equal(t.up, true); assert.equal(t.scheme, "http"); assert.equal(t.title, "Bob's & Terry"); assert.equal(t.here, true); assert.equal(t.tunnel.port, p);
+    assert.equal((await tm.targetCheck({ host: "127.0.0.1", port: 1 })).up, false);
+    assert.match((await tm.targetCheck({ host: "127.0.0.1", port: 4310 })).why, /Aegis itself/);
+    assert.match((await tm.targetCheck({ host: "http://x", port: 80 })).why, /without http/);
+    assert.match((await tm.targetCheck({ host: "x", port: "" })).why, /1-65535/);
+    assert.equal(tm.tunnels.size, 1, "asking changes nothing");
+  } finally { tm.stop(); srv.close(); srv.closeAllConnections(); }
+});
+
+test("HTTP or HTTPS is only said once it's proven", async () => {
+  const { tm } = manager({ scheme: null });
+  const raw = net.createServer((c) => { c.on("error", () => {}); c.write("SSH-2.0-x\r\n"); }).listen(0, "127.0.0.1"); await once(raw, "listening");
+  const web = http.createServer((q, s) => { s.statusCode = 401; s.end(); }).listen(0, "127.0.0.1"); await once(web, "listening");
+  try {
+    assert.equal(await tm.detectScheme("127.0.0.1", web.address().port), "http");
+    assert.equal(await tm.detectScheme("127.0.0.1", raw.address().port), null, "a raw port speaks neither");
+    assert.equal(await tm.detectScheme("127.0.0.1", 1), null, "nothing there, nothing known");
+    assert.equal((await tm.targetCheck({ host: "127.0.0.1", port: raw.address().port })).answers, false);
+  } finally { tm.stop(); raw.close(); web.close(); web.closeAllConnections(); }
+});
+
+test("Aegis's own port is only its own on this machine", async () => {
+  const { tm } = manager();
+  try {
+    await assert.rejects(tm.create({ port: 4310, sub: "me" }), /Aegis itself/);
+    await assert.rejects(tm.create({ port: 4310, targetHost: "localhost", sub: "me" }), /Aegis itself/);
+    await assert.rejects(tm.create({ port: 4310, targetHost: "192.168.1.50" }), /address of its own/);
+    assert.match((await tm.nameCheck({ targetPort: 4310, sub: "" })).why, /address of its own/);
+    const t = await tm.create({ port: 4310, targetHost: "192.168.1.50", sub: "nas" });
+    assert.ok(t.port > 65535); assert.equal(t.targetPort, 4310); assert.equal(t.targetHost, "192.168.1.50"); assert.equal(t.host, "nas.example.com");
+  } finally { tm.stop(); }
+});
+
 test("titles read as people wrote them", () => {
   assert.equal(entities("Tom &amp; Jerry&#39;s &lt;box&gt; &#x2014; caf&eacute; &nope;"), "Tom & Jerry's <box> — café &nope;");
 });

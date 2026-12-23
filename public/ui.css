@@ -1931,49 +1931,6 @@ body.home.full .nt-banner, body.home.full .upd-banner { max-width: none; width: 
 .cz-wgo > span:last-child { display: grid; gap: 1px; }
 .cz-wgx { align-items: center; gap: 14px; margin-bottom: 8px; }
 
-/* ---------- the new-tunnel wizard (tunnelWizard) ---------- */
-.wz-modal { width: min(720px, calc(100vw - 32px)); }
-.wz-top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 6px; }
-.wz-top h2 { margin: 0; }
-.wz-dots { margin-left: auto; }
-.wz-steps { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; }
-.wz-steps li { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--faint); padding: 4px 10px 4px 4px; border-radius: 999px; border: 1px solid var(--line); }
-.wz-steps li b { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; background: rgba(255,255,255,.06); color: var(--muted); }
-.wz-steps li.on { color: var(--text); border-color: rgba(122,167,255,.45); background: rgba(122,167,255,.08); }
-.wz-steps li.on b { background: #7aa7ff; color: #0b1020; }
-.wz-steps li.done { color: var(--muted); } .wz-steps li.done b { background: rgba(61,220,151,.18); color: #7ee2b2; }
-.wz-body h3 { margin: 14px 0 4px; font-size: 18px; }
-.wz-body > p.muted { margin: 0 0 14px; }
-.wz-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; max-height: 300px; overflow: auto; padding: 2px; }
-.wz-wait { grid-column: 1 / -1; color: var(--muted); padding: 16px 4px; display: flex; gap: 10px; align-items: center; }
-.wz-found { display: grid; gap: 2px; text-align: left; padding: 11px 12px; font: inherit; color: var(--text); background: rgba(255,255,255,.025); border: 1px solid var(--line-2);
-  border-radius: 12px; cursor: pointer; transition: border-color .15s, background .15s, transform .15s; }
-.wz-found:hover { border-color: var(--line-hi); background: rgba(255,255,255,.05); transform: translateY(-1px); }
-.wz-found.on { border-color: #7aa7ff; background: rgba(122,167,255,.1); }
-.wz-found b { font: 650 17px var(--mono); letter-spacing: -.01em; }
-.wz-found span { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wz-found em { font-style: normal; font-size: 10.5px; color: var(--faint); }
-.wz-found.used em { color: #f2c14e; }
-.wz-hand { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
-.wz-hand #wzHost { width: 180px; } .wz-hand #wzPort { width: 100px; }
-.wz-other { display: flex; gap: 14px; margin-top: 12px; }
-.wz-other .wg-link { margin: 0; padding: 0; }
-.wz-addr { margin: -4px 0 14px; padding: 10px 12px; border-radius: 10px; border: 1px dashed var(--line-2); color: #9fd0ff; font-size: 13px; overflow-wrap: anywhere; }
-.wz-who { display: grid; gap: 8px; margin: 6px 0 12px; }
-.wz-opt { display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 12px 14px; font: inherit; color: var(--text); background: rgba(255,255,255,.02);
-  border: 1px solid var(--line-2); border-radius: 12px; cursor: pointer; }
-.wz-opt:hover { border-color: var(--line-hi); }
-.wz-opt.on { border-color: #7aa7ff; background: rgba(122,167,255,.08); }
-.wz-opt .tl-tick { margin-top: 3px; }
-.wz-opt > span { display: grid; gap: 2px; } .wz-opt > span > span { font-size: 12.5px; color: var(--muted); }
-.tl-tick { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.2); }
-.wz-opt.on .tl-tick { border-color: #7aa7ff; background: radial-gradient(circle, #7aa7ff 0 3.5px, transparent 4px); }
-.wz-sum { display: grid; gap: 8px; margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.03); border: 1px solid var(--line); }
-.wz-sum > div { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: baseline; font-size: 13px; }
-.wz-sum span { color: var(--faint); font-size: 11.5px; text-transform: uppercase; letter-spacing: .1em; }
-.wz-sum b { overflow-wrap: anywhere; font-weight: 600; } .wz-sum em { grid-column: 2; font-style: normal; color: var(--muted); font-size: 12px; }
-.wz .modal-actions .spacer { flex: 1; }
-
 /* ---------- the landscape: the default look's background (public/bg/nature.svg) ---------- */
 body[data-bg="nature"]::before { mask-image: none; -webkit-mask-image: none; background-size: cover; background-position: center 62%;
   background-image: linear-gradient(180deg, rgba(3,4,8,.42), rgba(3,4,8,.78) 70%), url("/__gate/bg/nature.svg"); }

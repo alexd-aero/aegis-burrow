@@ -95,7 +95,7 @@ import { networkInterfaces } from "node:os";
 import { isIP } from "node:net";
 import { Edge } from "./edge.mjs";
 import { WorkerFront } from "./workerfront.mjs";
-import { inspectClone, cloneKey, CLONE_HEADER } from "./clone.mjs";
+import { inspectClone, cloneKey, whyUnreachable, CLONE_HEADER } from "./clone.mjs";
 import { cleanL4, L4_NO_VPS, L4_NO_LOGIN, L4_LIMITS } from "./l4.mjs";
 import { appTrouble } from "./trouble.mjs";
 
@@ -247,6 +247,7 @@ export function entities(text) {
     return c >= 32 && c <= 0x10ffff && !(c >= 0xd800 && c <= 0xdfff) ? String.fromCodePoint(c) : all;
   });
 }
+const rtTitle = (tm, t) => tm.live.get(t.port)?.title || "";
 // headers about one connection, not about the answer: each side has its own
 const HOP = ["connection", "keep-alive", "proxy-connection"];
 const DNS_COMMENT = "aegis (burrow tunnels)";
@@ -569,7 +570,12 @@ export class TunnelManager {
   load() {
     try {
       const cfg = JSON.parse(readFileSync(this.file("tunnels.json"), "utf8"));
-      for (const t of cfg.tunnels || []) { delete t.blockTypes; if (t.targetHost) t.targetHost = bare(t.targetHost); this.tunnels.set(t.port, t); }   // 2.32's file-type blocking is gone
+      for (const t of cfg.tunnels || []) {
+        delete t.blockTypes;                                                                 // 2.32's file-type blocking is gone
+        if (t.autoScheme === undefined && !t.kind && !t.app) t.autoScheme = true;            // before 3.1 nobody noted that it was found out
+        if (t.targetHost) t.targetHost = bare(t.targetHost);
+        this.tunnels.set(t.port, t);
+      }
       for (const t of cfg.l4 || []) if ((t?.kind === "tcp" || t?.kind === "udp") && Number.isInteger(t.port)) this.l4.set(t.port, t);
     } catch { /* first run */ }
     let saved = {};
@@ -635,7 +641,7 @@ export class TunnelManager {
     if (/^tunnel-\d+-/.test(sub)) throw new Error("Names that start with tunnel-PORT- are Burrow's own; pick another.");
     if (/^\d+$/.test(sub)) throw new Error("A name of only digits is how tunnels without a name are reached; add a letter.");
     if (this.domain && sub === this.label && (!this.wildcard || this.wbase === this.parent)) throw new Error("That is the dashboard's own name.");
-    for (const t of this.tunnels.values()) if (t.port !== port && t.sub === sub) throw new Error(`tunnel-${t.port} already uses ${sub}.`);
+    for (const t of this.tunnels.values()) if (t.port !== port && t.sub === sub) throw new Error(`${t.name || rtTitle(this, t) || `Port ${t.targetPort}`} already uses ${sub}.`);
     for (const t of this.tunnels.values()) if (t.port !== port && t.claim && sub.startsWith(t.claim)) throw new Error(`Names that start with ${t.claim} are ${t.app}'s (tunnel-${t.port}); pick another.`);
     if (this.wildcard) {
       // a record of its own would win over the wildcard, so the name would never reach us
@@ -656,7 +662,7 @@ export class TunnelManager {
   async checkSite(site) {
     let r;
     try { r = await fetch(site.url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(10000), headers: { "user-agent": "burrow/1 (site check)" } }); }
-    catch (e) { throw new Error(`Can't reach ${site.host}: ${e.cause?.code || e.message}.`); }
+    catch (e) { throw new Error(whyUnreachable(site.host, e)); }
     if (r.status === 404) throw new Error(`Nothing at ${site.url} (404). Is ${site.provider === "github" ? "GitHub" : "GitLab"} Pages switched on for it?`);
   }
 
@@ -670,13 +676,16 @@ export class TunnelManager {
     if (spec.clone) return this.createClone(spec);
     const port = Number(spec.port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Pick a port from 1 to 65535.");
-    if (this.forbidden.has(port)) throw new Error("That is Aegis itself.");
+    // Another machine's 443 is fine, only this one's is Aegis's: it takes a key of its own, as a second tunnel does.
+    const ours = this.forbidden.has(port);
+    if (ours && (spec.parent != null || !spec.targetHost || isHere(cleanHost(spec.targetHost)))) throw new Error("That is Aegis itself.");
+    if (ours && this.domain && !String(spec.sub || "").trim()) throw new Error("Give this one an address of its own, like nas.");
     // A port that already has a tunnel gets a second one beside it: its own address,
     // name and access, the same target. Its key is a free one above 65535, like a site's.
     const mirror = this.tunnels.has(port);
     if (mirror && spec.parent != null) throw new Error(`tunnel-${port} already exists.`);
     if (mirror && !String(spec.sub || "").trim()) throw new Error(`Port ${port} already has a tunnel. Give this one its own address to make a second tunnel for it.`);
-    const key = mirror ? this.freeKey() : port;
+    const key = mirror || ours ? this.freeKey() : port;
     const { access, lock } = this.checkAccess(null, spec);
     const twin = mirror ? this.tunnels.get(port) : null;                                      // a mirror forwards where its twin does
     const targetHost = cleanHost(spec.targetHost || twin?.targetHost), targetPort = cleanPort(spec.targetPort || twin?.targetPort || port);
@@ -696,6 +705,45 @@ export class TunnelManager {
     };
     if (spec.claim && t.app) t.claim = this.checkClaim(key, spec.claim);
     return this.add(t);
+  }
+
+  // ---- asked while someone types (the dashboard's edit window): nothing changes
+  // Would that address do for this tunnel (or for a new one)? {ok, sub, host, same, why}
+  async nameCheck({ port = null, sub, domain, targetPort, kind } = {}) {
+    const self = port != null ? this.get(port) : null, what = self ? self.kind : kind;
+    const v = this.tidySub(sub), key = self ? self.port : Number(targetPort) || null;
+    const no = (why) => ({ ok: false, sub: v, host: null, why });
+    let home;
+    try { home = domain == null ? self?.home || null : this.homeOf(domain); } catch (e) { return no(e.message); }
+    if (!v && this.domain && (what === "site" || what === "clone")) return no(`A ${what} needs an address of its own.`);
+    if (!v && !self && key && this.tunnels.has(key)) return no("This port is online already, so a second address needs a name.");
+    if (!v && !self && this.forbidden.has(key)) return no("Give this one an address of its own, like nas.");
+    const zone = home || (this.wildcard ? this.wbase : this.parent);
+    const host = !this.domain ? null : v || home || this.wildcard ? `${v || key || "PORT"}.${zone}` : `tunnel-${key || "PORT"}-${this.label}.${this.parent}`;
+    const same = !!self && v === (self.sub || null) && (home || null) === (self.home || null);
+    if (same) return { ok: true, sub: v, host, same };
+    if (home) {
+      const d = this.extras.find((x) => x.zone === this.zoneOfHome(home));
+      if (d && home === d.zone && (v === d.label || (v && v in d.fixed && d.fixed[v] !== key))) return no(`${host} is in use there already.`);
+      if (this.taken(this.zoneOfHome(home)).has(host)) return no(`${host} has a DNS record of its own on Cloudflare.`);
+    }
+    if (v && !(self && v === (self.sub || null))) { try { await this.checkSub(key ?? -1, v); } catch (e) { return no(e.message); } }
+    return { ok: true, sub: v, host, same: false };
+  }
+  // What answers there? {ok, here, up, ms, scheme, title, tunnel, why}
+  async targetCheck({ host, port } = {}) {
+    let h, p;
+    try { h = cleanHost(host); p = cleanPort(port); this.checkNotUs(h, p); } catch (e) { return { ok: false, why: e.message }; }
+    const here = isHere(h), t = here ? this.localTarget(p) : null;
+    const r = { ok: true, host: h, port: p, here, tunnel: t ? { port: t.port, host: this.hostFor(t.port), name: t.name || "" } : null, up: false, ms: null, scheme: null, title: null };
+    const got = await this.probe(h, p);
+    if (!got.up) return r;
+    Object.assign(r, got, { scheme: await this.detectScheme(h, p) || "http" });
+    const page = await this.fetchTarget({ port: p, targetHost: h, targetPort: p, scheme: r.scheme }, "/", 2);
+    const title = page && /html/i.test(page.type) ? /<title[^>]*>([^<]{1,600})<\/title>/i.exec(page.body.toString("utf8", 0, 200000)) : null;
+    r.answers = !!page;                                  // it connects, but is it a website?
+    r.title = title ? entities(title[1]).replace(/\s+/g, " ").trim().slice(0, 80) || null : null;
+    return r;
   }
 
   // a tunnel to Aegis's own ports would lead back into itself
@@ -1722,16 +1770,27 @@ export class TunnelManager {
       s.once("error", () => end(false));
     });
   }
-  // "https", "http", or null while nothing answers there
+  // "https", "http", or null when it can't be told: nothing answers there, or it answers neither.
+  // Only on proof, never because an app was slow: this decides how every visit is sent on.
   detectScheme(host, port) {
     return new Promise((resolve) => {
-      let there = false;
       const s = tlsConnect({ host, port, rejectUnauthorized: false, timeout: 1500, servername: isIP(host) ? undefined : host });
+      let there = false;
       const end = (v) => { s.destroy(); resolve(v); };
       s.once("connect", () => { there = true; });
       s.once("secureConnect", () => end("https"));
-      s.once("timeout", () => end(there ? "http" : null));
-      s.once("error", () => end(there ? "http" : null));
+      s.once("timeout", () => { s.destroy(); resolve(there ? this.speaksHttp(host, port) : null); });
+      s.once("error", (e) => {
+        const why = `${e.code || ""} ${e.message || ""}`;
+        if (/alert|certificate required|unrecognized name/i.test(why)) return end("https");             // it said no, but in TLS
+        s.destroy(); resolve(there ? this.speaksHttp(host, port) : null);
+      });
+    });
+  }
+  speaksHttp(host, port) {
+    return new Promise((resolve) => {
+      const q = httpRequest({ host, port, method: "HEAD", path: "/", agent: false, timeout: 2500, headers: { host: hostPort(host, port), "user-agent": "aegis/1 (check)" } }, (r) => { r.resume(); q.destroy(); resolve("http"); });
+      q.on("timeout", () => q.destroy()); q.on("error", () => resolve(null)); q.end();
     });
   }
   async healthOne(port) {

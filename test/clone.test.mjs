@@ -31,7 +31,7 @@ test("asking a link who may open it", async () => {
   assert.equal((await inspectClone("a.example.com", { fetchImpl: async () => json(200, { burrow: 1, access: "login" }) })).clonable, false);
   await assert.rejects(inspectClone("a.example.com", { fetchImpl: async () => json(200, { hello: 1 }) }), /isn't an Aegis × Burrow link/);
   await assert.rejects(inspectClone("a.example.com", { fetchImpl: async () => json(404, { burrow: 1, error: "paused" }) }), /paused/);
-  await assert.rejects(inspectClone("a.example.com", { fetchImpl: async () => { throw Object.assign(new Error("x"), { cause: { code: "ENOTFOUND" } }); } }), /ENOTFOUND/);
+  await assert.rejects(inspectClone("a.example.com", { fetchImpl: async () => { throw Object.assign(new Error("x"), { cause: { code: "ENOTFOUND" } }); } }), /There is no a\.example\.com/);
 });
 
 // the gate's unwrapSealed (aegis/server.mjs), to check the Node sealing against

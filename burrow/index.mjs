@@ -28,6 +28,8 @@
 // access is "login" (the Aegis login, the default), "password" (its own
 // password; Burrow keeps only a scrypt hash) or "public".
 //   DELETE /tunnels/PORT
+//   POST   /tunnels/check-name       {port?, sub, domain?, targetPort?, kind?} -> {ok, sub, host, same, why}: would that address do
+//   POST   /tunnels/check-target     {host, port} -> {ok, here, up, ms, scheme, title, tunnel, why}: what answers there
 //
 // Raw TCP and UDP (burrow/l4.mjs), through your VPS: the same routes, PORT being the key it got (70001…)
 //   POST   /tunnels                  {kind: "tcp"|"udp", publicPort, targetHost?, targetPort?, name?, sub?,
@@ -169,6 +171,9 @@ export class Burrow {
     if (path === "/tunnels/clone-check" && method === "POST") {
       try { return ok(await T.inspectLink((await readJson()).url)); } catch (e) { return { status: 400, json: { error: e.message } }; }
     }
+    // asked while typing in the edit window: is this address free, what answers there
+    if (path === "/tunnels/check-name" && method === "POST") return ok(await T.nameCheck(await readJson()));
+    if (path === "/tunnels/check-target" && method === "POST") return ok(await T.targetCheck(await readJson()));
     if (path === "/ports" && method === "GET") return ok({ ports: await T.ports() });
     // a DNS record per tunnel, or one wildcard *.<prefix>.<zone> for all of them
     if (path === "/tunnels/naming" && method === "GET") return ok(T.namingInfo());
@@ -331,7 +336,7 @@ export class Burrow {
     const before = method === "DELETE" || method === "PATCH" ? this.tunnels.get(key) || this.tunnels.l4.get(key) : null;
     const r = await this.handle(method, path, readJson);
     if (!r) return null;
-    if (r.status === 200 && method !== "GET") {
+    if (r.status === 200 && method !== "GET" && !Burrow.asks(path)) {
       const t = r.json || {};
       const port = t.port || before?.port, name = t.name || before?.name;
       const what = method === "POST" ? (path.endsWith("/kick") ? "kicked clients from" : "published")
@@ -344,6 +349,9 @@ export class Burrow {
     }
     return r;
   }
+
+  // questions sent as POST: nothing changed, so nothing for the log
+  static asks(path) { return /^\/tunnels\/(clone-check|check-name|check-target)$/.test(path); }
 
   // For the dashboard: which programs used the control socket, and what they did.
   controlView() {
