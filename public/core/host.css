@@ -16,12 +16,18 @@ html.weft-has-bg body { background: transparent; }
 html.weft-has-bg { background: #030304; }
 
 /* ---- the way out ---- */
-.wh-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 24px);
+.wh-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100vw - 24px);
   padding: 8px 8px 8px 16px; border-radius: 14px; background: #15171a; border: 1px solid rgba(255,255,255,.14); color: #eceef0; font: 13px/1.4 Inter, system-ui, sans-serif;
   box-shadow: 0 20px 50px -20px rgba(0,0,0,.9); animation: wh-up .4s cubic-bezier(.22,1,.36,1) both; }
 .wh-bar.bad { border-color: rgba(255,90,82,.5); }
 .wh-bar a, .wh-bar button { font: inherit; color: #04110b; background: #f1f2f3; border: 0; border-radius: 9px; padding: 6px 11px; cursor: pointer; text-decoration: none; white-space: nowrap; }
-.wh-bar button { background: rgba(255,255,255,.08); color: #eceef0; }
+.wh-bar button, .wh-bar a.quiet { background: rgba(255,255,255,.08); color: #eceef0; }
+.wh-bar:has(.wh-why) { flex-wrap: wrap; max-width: min(560px, calc(100vw - 24px)); }
+.wh-bar:has(.wh-why) > span { flex: 1 1 0; min-width: 0; }
+.wh-why { flex: 1 0 100%; width: min(520px, calc(100vw - 48px)); padding: 10px 8px 6px 0; margin-top: 2px; border-top: 1px solid rgba(255,255,255,.1); }
+.wh-why ul { margin: 0; padding: 0; list-style: none; max-height: 30vh; overflow: auto; }
+.wh-why li { padding: 5px 0; font: 12px/1.45 ui-monospace, "JetBrains Mono", monospace; color: #c9cdd2; overflow-wrap: anywhere; user-select: text; }
+.wh-why p { margin: 8px 0 2px; color: #9aa0a6; }
 .wh-bar button[data-wh="x"] { padding: 6px 9px; }
 @keyframes wh-up { from { opacity: 0; transform: translate(-50%, 12px); } }
 

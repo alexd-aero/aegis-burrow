@@ -287,8 +287,10 @@ const TYPES = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; char
 const themes = new Themes({ dir: join(DATA, "themes"), version: VERSION, log: (...a) => log(...a), parseSource, fetchSource });
 const backdrops = new Backdrops(join(DATA, "backdrops"));
 const DASH_PAGES = new Set(["home.html", "tunnels.html", "settings.html", "welcome.html", "apps.html"]);
-// "Use the default look" for this browser (a theme that broke the dashboard can't keep you out)
-const themeOff = (req) => parseCookies(req.headers.cookie)["aegis-theme"] === "off";
+// "Use the default look" for this browser (a theme that broke the dashboard can't keep you out).
+// It holds for the build of the theme it was pressed on: a fixed version, or another theme, shows again.
+const themeOff = (req) => { const v = parseCookies(req.headers.cookie)["aegis-theme"] || ""; return v === "off" || (v.startsWith("off.") && v === `off.${themes.active?.tag}`); };
+const themeCookie = (req, off) => `aegis-theme=${off ? `off${themes.active?.tag ? `.${themes.active.tag}` : ""}` : ""}; ${cookieAttrs(req, off ? 30 * 86400 : 0)}`;
 // What a theme's text files need before they are served: the same ?v= on every
 // link to our scripts and styles as ours get, then the theme's tag on all of
 // them, so no cache between here and the browser hands back an old look.
@@ -310,7 +312,8 @@ function hostConfig(req, preview = null) {
   const info = preview ? previewInfo(preview) : themes.activeInfo(off);
   const pick = info?.background || null;
   const media = pick && pick.startsWith("img:") ? backdrops.list().find((b) => b.id === pick.slice(4)) || null : null;
-  return { v: VERSION, api: 2, off, preview: preview || null, theme: info, background: pick && (!pick.startsWith("img:") || media) ? pick : (info?.backgrounds?.default ? `theme:${info.backgrounds.default}` : null), media,
+  const act = off && !preview ? themes.active : null;           // what "Back to …" goes back to
+  return { v: VERSION, api: 2, off, offTheme: act ? { id: act.id, name: act.m.name, tag: act.tag } : null, preview: preview || null, theme: info, background: pick && (!pick.startsWith("img:") || media) ? pick : (info?.backgrounds?.default ? `theme:${info.backgrounds.default}` : null), media,
            ext: extUrls(info, preview) };
 }
 // API 2: the theme's ext/<page>.js modules (public/core/ext.js loads them), at the
@@ -1616,8 +1619,9 @@ async function handleGate(req, res, path, url, host, isMain) {
   if (path === "/__gate/apps") return page(res, "apps.html");
   // ---- themes: the active theme's extra files, package files (previews), previews of a staged one, the way out
   if (path === "/__gate/theme-off" || path === "/__gate/theme-on") {
-    audit(path.endsWith("off") ? "theme: default look (this browser)" : "theme: back on (this browser)", req, {});
-    return send(res, 302, "", { Location: "/__gate/settings#themes", "Set-Cookie": `aegis-theme=${path.endsWith("off") ? "off" : ""}; ${cookieAttrs(req, path.endsWith("off") ? 30 * 86400 : 0)}` });
+    const off = path.endsWith("off");
+    audit(off ? "theme: default look (this browser)" : "theme: back on (this browser)", req, {});
+    return send(res, 302, "", { Location: off ? "/__gate/settings#themes" : "/__gate/home", "Set-Cookie": themeCookie(req, off) });
   }
   if (path.startsWith("/__gate/theme/")) {
     const rel = decodeURIComponent(path.slice("/__gate/theme/".length));
@@ -1669,7 +1673,7 @@ async function handleGate(req, res, path, url, host, isMain) {
 async function themeApi(req, res, path, url) {
   const M = req.method, ok = (j) => sendJson(res, 200, j), no = (st, e) => sendJson(res, st, { error: e.message || e, ...(e.extra || {}) });
   try {
-    if (path === "/__gate/api/themes" && M === "GET") return ok(themes.view());
+    if (path === "/__gate/api/themes" && M === "GET") return ok({ ...themes.view(), offHere: themeOff(req) && !!themes.active });
     if (path === "/__gate/api/themes/inspect" && M === "POST") {
       const json = /json/.test(req.headers["content-type"] || "");
       if (json) {
@@ -1696,9 +1700,10 @@ async function themeApi(req, res, path, url) {
       const b = await readJsonBody(req);
       const v = themes.apply(String(b.token || ""), { confirm: b.confirm === true, trust: b.trust === true });
       audit("theme: applied", req, { theme: v.active, version: v.themes.find((t) => t.active)?.version });
+      res.setHeader("Set-Cookie", themeCookie(req, false));      // you picked a theme: this browser shows it
       return ok(v);
     }
-    if (path === "/__gate/api/themes/use" && M === "POST") { const b = await readJsonBody(req); const v = themes.use(b.id || null); audit(b.id ? "theme: switched" : "theme: default look", req, { theme: b.id || null }); return ok(v); }
+    if (path === "/__gate/api/themes/use" && M === "POST") { const b = await readJsonBody(req); const v = themes.use(b.id || null); audit(b.id ? "theme: switched" : "theme: default look", req, { theme: b.id || null }); if (b.id) res.setHeader("Set-Cookie", themeCookie(req, false)); return ok(v); }
     if (path === "/__gate/api/themes/onboarded" && M === "POST") { themes.onboarded(String((await readJsonBody(req)).id || "")); return ok({ ok: true }); }
     if (path === "/__gate/api/themes/discover" && M === "GET") return ok(await themes.discover({ fresh: url.searchParams.has("fresh") }));
     if (path === "/__gate/api/themes/discover/img" && M === "GET") {

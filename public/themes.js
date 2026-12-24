@@ -36,10 +36,10 @@ export function themesBody() {
   const act = d.themes.find((t) => t.active);
   const cur = act ? `<div class="th-cur"${act.accent ? ` style="--th-c:${h(act.accent)}"` : ""}>
       ${act.previews[0] ? `<img class="th-shot" src="${h(act.previews[0].url)}" alt="">` : '<div class="th-shot"></div>'}
-      <div class="grow"><span class="faint small mono">IN USE</span><h3>${h(act.name)} <span class="mono faint">${h(act.version)}</span></h3>
-        <p class="muted small">${h(act.description || "")}</p>
+      <div class="grow"><span class="faint small mono">${d.offHere ? "IN USE · NOT IN THIS BROWSER" : "IN USE"}</span><h3>${h(act.name)} <span class="mono faint">${h(act.version)}</span></h3>
+        <p class="muted small">${d.offHere ? "You chose the default look in this browser." : h(act.description || "")}</p>
         <div class="row th-badges">${badge(LEVEL, act.stabilityNow.level, ` title="${h(act.stabilityNow.title)}"`)}${badge(SAFE, act.safety)}${act.author ? `<span class="faint small">by ${h(act.author)}</span>` : ""}</div></div>
-      <div class="th-cur-acts">${act.backgrounds ? '<button type="button" class="btn sm" data-th="bg">Background…</button>' : ""}
+      <div class="th-cur-acts">${d.offHere ? `<a class="btn sm primary" href="/__gate/theme-on">Back to ${h(act.name)}</a>` : ""}${act.backgrounds && !d.offHere ? '<button type="button" class="btn sm" data-th="bg">Background…</button>' : ""}
         <button type="button" class="btn sm ghost" data-th="welcome" data-id="${h(act.id)}">Welcome again</button>
         <button type="button" class="btn sm ghost" data-th="off">Use the default look</button></div></div>`
     : `<div class="th-cur none"><div class="th-shot def"><span>Aa</span></div><div class="grow"><span class="faint small mono">IN USE</span><h3>Aegis's own look</h3>

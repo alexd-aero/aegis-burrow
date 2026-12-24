@@ -17,8 +17,10 @@
   const SAVE = !!navigator.connection?.saveData;
 
   // ---------------------------------------------------------- errors
-  addEventListener("error", (e) => { if (e instanceof ErrorEvent) errors.push(`${e.message || "error"}${e.filename ? ` (${e.filename.replace(location.origin, "").split("?")[0]}:${e.lineno})` : ""}`.slice(0, 300)); });
-  addEventListener("unhandledrejection", (e) => { const r = e.reason; errors.push(`unhandled: ${r?.message || String(r)}`.slice(0, 300)); });
+  // Not errors: a size the browser watches changed again (it looks next frame), and a page swap cut short
+  const NOISE = /^ResizeObserver loop|^Transition was (aborted|skipped)/;
+  addEventListener("error", (e) => { if (e instanceof ErrorEvent && !NOISE.test(e.message || "")) errors.push(`${e.message || "error"}${e.filename ? ` (${e.filename.replace(location.origin, "").split("?")[0]}:${e.lineno})` : ""}`.slice(0, 300)); });
+  addEventListener("unhandledrejection", (e) => { const r = e.reason; if (NOISE.test(r?.message || "")) return; errors.push(`unhandled: ${r?.message || String(r)}`.slice(0, 300)); });
 
   const h = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const api = async (path, opts = {}) => {
@@ -56,15 +58,41 @@
       bar.className = "wh-bar" + (empty ? " bad" : "");
       bar.setAttribute("role", "alert");
       bar.innerHTML = `<span><b>${h(T.name)}</b> ${empty ? "didn't draw this page" : `hit ${errors.length === 1 ? "an error" : `${errors.length} errors`} here`}.</span>
-        <button type="button" data-wh="why">Why</button><a href="/__gate/theme-off">Use the default look</a><button type="button" data-wh="x" aria-label="Dismiss">×</button>`;
+        <button type="button" data-wh="why" aria-expanded="false">Why</button><a href="/__gate/theme-off"${empty ? "" : ' class="quiet"'}>Use the default look</a><button type="button" data-wh="x" aria-label="Dismiss">×</button>`;
       bar.addEventListener("click", (e) => {
         const b = e.target.closest("[data-wh]");
         if (!b) return;
-        if (b.dataset.wh === "why") alert(errors.join("\n"));
+        if (b.dataset.wh === "why") {
+          const was = bar.querySelector(".wh-why");
+          b.setAttribute("aria-expanded", String(!was));
+          if (was) return was.remove();
+          const box = document.createElement("div");
+          box.className = "wh-why";
+          box.innerHTML = `<ul>${[...new Set(errors)].slice(0, 12).map((x) => `<li>${h(x)}</li>`).join("")}</ul>
+            <p>${empty ? "The default look still works. Your theme stays installed." : "The page works. If something on it doesn't, the default look is one click away, and so is the way back."}</p>`;
+          bar.append(box);
+        }
         if (b.dataset.wh === "x") { try { sessionStorage.setItem("weft-bar-" + T.id, "x"); } catch { /* */ } bar.remove(); }
       });
       document.body.append(bar);
     }, 4500));
+  }
+
+  // ---------------------------------------------------------- the way back: this browser is on the default look
+  if (C.offTheme && !C.preview) {
+    const key = `weft-off-${C.offTheme.id}-${C.offTheme.tag}`;
+    let seen = false;
+    try { seen = localStorage.getItem(key) === "1"; } catch { /* private mode */ }
+    if (!seen) addEventListener("load", () => setTimeout(() => {
+      if (location.hash === "#themes") return;                // Settings → Themes says it itself
+      const bar = document.createElement("div");
+      bar.className = "wh-bar";
+      bar.setAttribute("role", "status");
+      bar.innerHTML = `<span>This browser shows the default look.</span>
+        <a href="/__gate/theme-on">Back to ${h(C.offTheme.name)}</a><button type="button" data-wh="x" aria-label="Dismiss">×</button>`;
+      bar.addEventListener("click", (e) => { if (e.target.closest('[data-wh="x"]')) { try { localStorage.setItem(key, "1"); } catch { /* */ } bar.remove(); } });
+      document.body.append(bar);
+    }, 900));
   }
 
   // ---------------------------------------------------------- a theme whose pages are older than this Aegis

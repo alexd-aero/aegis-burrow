@@ -416,8 +416,11 @@ export function start({ box, me, alive }) {
   if (!W.watching) {
     W.watching = true;
     addEventListener("resize", () => { if (W.box?.isConnected) layout(); });
-    // something above the board grew or shrank (a banner, the chips): fit again
-    new ResizeObserver(() => { if (W.box?.isConnected) layout(); }).observe(document.documentElement);
+    // something above the board grew or shrank (a banner, the chips): fit again, in the next frame.
+    // Fitting changes the page's height, and doing that inside the observer makes the browser raise
+    // "ResizeObserver loop completed…", which read as an error of the theme's.
+    let fit = 0;
+    new ResizeObserver(() => { if (!fit) fit = requestAnimationFrame(() => { fit = 0; if (W.box?.isConnected) layout(); }); }).observe(document.documentElement);
     document.fonts?.ready.then(() => W.box?.isConnected && layout());
   }
   if (W.opened !== box) { W.opened = box; opening(); } else { paint(); refresh(); loadWeather(); }
